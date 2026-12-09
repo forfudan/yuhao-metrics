@@ -21,6 +21,7 @@
 
 pub mod charset;
 pub mod code_table;
+pub mod continuous;
 pub mod duplicate;
 pub mod equivalence;
 pub mod ergonomics;
