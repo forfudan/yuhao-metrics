@@ -90,8 +90,13 @@ impl<'a> IntoIterator for &'a CodeTable {
 pub type Frequency = HashMap<String, f64>;
 
 /// 取字頻，缺字記 0。
+///
+/// 查不到或是 NaN 都當 0，同 TS 的 `字頻[字] || 0`（總和為 0 的字頻表歸一化會出 NaN）。
 pub(crate) fn freq_of(frequency: &Frequency, character: &str) -> f64 {
-    frequency.get(character).copied().unwrap_or(0.0)
+    match frequency.get(character) {
+        Some(f) if !f.is_nan() => *f,
+        _ => 0.0,
+    }
 }
 
 #[cfg(test)]

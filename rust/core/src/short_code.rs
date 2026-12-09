@@ -51,7 +51,8 @@ pub fn short_code_efficiency(
     let mut candidates: Vec<Candidate> = Vec::new();
 
     for (character, &freq) in frequency {
-        if freq <= 0.0 {
+        // NaN 也跳過（TS 的 `|| 0`）。
+        if freq.is_nan() || freq <= 0.0 {
             continue;
         }
         let (Some(s), Some(f)) = (short(character), full(character)) else {
@@ -197,7 +198,8 @@ fn rank_short_codes<'a>(
 
     let mut candidates = Vec::new();
     for (character, freq) in frequency.iter() {
-        if freq <= 0.0 {
+        // NaN 也跳過（TS 的 `|| 0`）。
+        if freq.is_nan() || freq <= 0.0 {
             continue;
         }
         let (Some(s), Some(f)) = (shortest(character), longest(character)) else {
@@ -223,12 +225,7 @@ fn rank_short_codes<'a>(
             c.short_len < c.full_len && c.short_len < max_code_length
         })
         .collect();
-    ranked.sort_by(|&a, &b| {
-        candidates[b]
-            .gain
-            .partial_cmp(&candidates[a].gain)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    ranked.sort_by(|&a, &b| candidates[b].gain.total_cmp(&candidates[a].gain));
     (candidates, ranked)
 }
 

@@ -110,9 +110,9 @@ pub fn dynamic_selection(
         if order == CandidateOrder::ByFrequency {
             // 穩定排序、按排好的次序求和，與 TS 那份（`charFreqs.sort((a, b) => b.freq
             // - a.freq)` 之後 `reduce`）逐位元一致；換個次序加，結果可差幾個 ULP，而
-            // 組內和減首選是相近的兩數相減，相對誤差會放大。f64 沒有全序，NaN 當
-            // 相等——JS 的比較函數返回 NaN 時也是這麼處理的。
-            freqs.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            // 組內和減首選是相近的兩數相減，相對誤差會放大。字頻經 `freq_of` 不會是
+            // NaN，`total_cmp` 是全序，排序不會因比較不自洽而 panic。
+            freqs.sort_by(|a, b| b.total_cmp(a));
         }
         let first = freqs[0];
         let sum = freqs.iter().fold(0.0, |acc, f| acc + f);
@@ -474,5 +474,18 @@ mod tests {
         let none = maximum_candidates(&t, |_| false);
         assert_eq!(none.max_candidates, 0);
         assert!(none.codes.is_empty());
+    }
+
+    /// 總和為 0 的字頻表歸一化出 NaN：當 0，同 TS 的 `|| 0`，不 panic、不出 NaN。
+    #[test]
+    fn nan_frequencies_count_as_zero() {
+        let table = CodeTable::from_pairs([("甲", "a"), ("乙", "a"), ("丙", "a")]);
+        let mut freq = Frequency::new();
+        freq.insert("甲".into(), f64::NAN);
+        freq.insert("乙".into(), 0.5);
+        freq.insert("丙".into(), 0.25);
+        let r = dynamic_selection(&table, &freq, CandidateOrder::ByFrequency);
+        assert_eq!(r.duplicate_mass, 0.25);
+        assert!(r.rate.is_finite());
     }
 }

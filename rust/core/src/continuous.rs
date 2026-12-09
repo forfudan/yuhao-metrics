@@ -585,7 +585,8 @@ pub fn rank_short_codes(
 ) -> Vec<String> {
     let mut eligible: Vec<(&str, f64)> = Vec::new();
     for (character, freq) in frequency.iter() {
-        if freq <= 0.0 {
+        // NaN 也跳過（TS 的 `|| 0`）。
+        if freq.is_nan() || freq <= 0.0 {
             continue;
         }
         let (Some(s), Some(f)) = (short.get(character), full.get(character)) else {
@@ -600,7 +601,7 @@ pub fn rank_short_codes(
         }
     }
     // 穩定排序，與 TS 的 `(a, b) => b.收益 - a.收益` 同序。
-    eligible.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    eligible.sort_by(|a, b| b.1.total_cmp(&a.1));
     eligible.into_iter().map(|(c, _)| c.to_string()).collect()
 }
 
@@ -916,5 +917,4 @@ mod tests {
         assert_eq!(labels, vec!["25", "50", "100", "全部"]);
         assert_eq!(tiers.last().unwrap().1, 120);
     }
-
 }
