@@ -220,9 +220,231 @@ pub fn filter_by_charset<'a>(
         .collect()
 }
 
+/// 區塊的理論字數（填充上界 − 起點 + 1）。區塊名不認識時為 `None`。
+pub fn block_size(block_id: &str) -> Option<usize> {
+    block(block_id).map(|b| (b.end - b.start + 1) as usize)
+}
+
+/// 網站「靜態重碼」「候選個數」兩項逐行列出的十四個字集，次序即網站上的次序。
+///
+/// 名字（[`CumulativeCharset::name`]）是存檔 JSON 裏的鍵，即 `charsetService.ts` 的
+/// `累積漢字集名稱型别`。前三個按表定義，要調用方給 [`CharsetData`]；其餘十一個按
+/// 區塊定義，區塊取自 [`CJK_BLOCKS`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CumulativeCharset {
+    Gb2312,
+    Tonggui,
+    Guozi,
+    CjkBasic,
+    ToA,
+    ToB,
+    ToC,
+    ToD,
+    ToE,
+    ToF,
+    ToG,
+    ToH,
+    ToI,
+    ToJ,
+}
+
+impl CumulativeCharset {
+    /// 全部十四個，網站上的次序。
+    pub const ALL: [Self; 14] = [
+        Self::Gb2312,
+        Self::Tonggui,
+        Self::Guozi,
+        Self::CjkBasic,
+        Self::ToA,
+        Self::ToB,
+        Self::ToC,
+        Self::ToD,
+        Self::ToE,
+        Self::ToF,
+        Self::ToG,
+        Self::ToH,
+        Self::ToI,
+        Self::ToJ,
+    ];
+
+    /// 存檔 JSON 裏的鍵名，如 `通用規範`、`到CJK擴B`。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Gb2312 => "GB2312",
+            Self::Tonggui => "通用規範",
+            Self::Guozi => "常用國字",
+            Self::CjkBasic => "CJK基本",
+            Self::ToA => "到CJK擴A",
+            Self::ToB => "到CJK擴B",
+            Self::ToC => "到CJK擴C",
+            Self::ToD => "到CJK擴D",
+            Self::ToE => "到CJK擴E",
+            Self::ToF => "到CJK擴F",
+            Self::ToG => "到CJK擴G",
+            Self::ToH => "到CJK擴H",
+            Self::ToI => "到CJK擴I",
+            Self::ToJ => "到CJK擴J",
+        }
+    }
+
+    /// 由存檔鍵名反查。
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.name() == name)
+    }
+
+    /// [`is_in_charset`] 認的字集名，如 `tonggui`、`cjk_to_b`。
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Gb2312 => "gb2312",
+            Self::Tonggui => "tonggui",
+            Self::Guozi => "guozi",
+            Self::CjkBasic => "cjk_basic",
+            Self::ToA => "cjk_to_a",
+            Self::ToB => "cjk_to_b",
+            Self::ToC => "cjk_to_c",
+            Self::ToD => "cjk_to_d",
+            Self::ToE => "cjk_to_e",
+            Self::ToF => "cjk_to_f",
+            Self::ToG => "cjk_to_g",
+            Self::ToH => "cjk_to_h",
+            Self::ToI => "cjk_to_i",
+            Self::ToJ => "cjk_to_j",
+        }
+    }
+
+    /// 按區塊定義的字集累加到哪一個區塊為止；按表定義的三個為 `None`。
+    fn last_block(self) -> Option<&'static str> {
+        match self {
+            Self::Gb2312 | Self::Tonggui | Self::Guozi => None,
+            Self::CjkBasic => Some("cjk_basic"),
+            Self::ToA => Some("cjk_a"),
+            Self::ToB => Some("cjk_b"),
+            Self::ToC => Some("cjk_c"),
+            Self::ToD => Some("cjk_d"),
+            Self::ToE => Some("cjk_e"),
+            Self::ToF => Some("cjk_f"),
+            Self::ToG => Some("cjk_g"),
+            Self::ToH => Some("cjk_h"),
+            Self::ToI => Some("cjk_i"),
+            Self::ToJ => Some("cjk_j"),
+        }
+    }
+
+    /// 字符是否屬於這個字集。按表定義的三個沒給 `data` 時一律 `false`。
+    pub fn contains(self, character: &str, data: Option<&CharsetData>) -> bool {
+        is_in_charset(character, self.id(), data)
+    }
+
+    /// 一串字裏屬於這個字集的字，保持輸入次序（`過濾自定義字符集`）。
+    pub fn filter<'a>(
+        self,
+        characters: impl IntoIterator<Item = &'a str>,
+        data: Option<&CharsetData>,
+    ) -> Vec<&'a str> {
+        characters
+            .into_iter()
+            .filter(|c| self.contains(c, data))
+            .collect()
+    }
+
+    /// 理論字數（`getTheoreticalCharsetSize`）。
+    ///
+    /// 按表定義的三個是表裏標了該字集的字數，沒給 `data` 時為 0；按區塊定義的是
+    /// 各區塊填充範圍的字數之和，「到 X 區」沿 [`CUMULATIVE_ORDER`] 累加到 X 為止。
+    pub fn theoretical_size(self, data: Option<&CharsetData>) -> usize {
+        let count = |pick: fn(&CharsetRecord) -> bool| {
+            data.map_or(0, |d| d.values().filter(|r| pick(r)).count())
+        };
+        match self.last_block() {
+            None => match self {
+                Self::Gb2312 => count(|r| r.is_gb2312),
+                Self::Tonggui => count(|r| r.is_tonggui),
+                _ => count(|r| r.is_guozi),
+            },
+            Some(last) => CUMULATIVE_ORDER
+                .iter()
+                .take_while(|id| **id != last)
+                .chain(std::iter::once(&last))
+                .filter_map(|id| block_size(id))
+                .sum(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cumulative_names_round_trip_and_keep_the_site_order() {
+        let names: Vec<&str> = CumulativeCharset::ALL.iter().map(|c| c.name()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "GB2312",
+                "通用規範",
+                "常用國字",
+                "CJK基本",
+                "到CJK擴A",
+                "到CJK擴B",
+                "到CJK擴C",
+                "到CJK擴D",
+                "到CJK擴E",
+                "到CJK擴F",
+                "到CJK擴G",
+                "到CJK擴H",
+                "到CJK擴I",
+                "到CJK擴J",
+            ]
+        );
+        for c in CumulativeCharset::ALL {
+            assert_eq!(CumulativeCharset::from_name(c.name()), Some(c));
+        }
+        assert_eq!(CumulativeCharset::from_name("CJK擴A"), None);
+    }
+
+    #[test]
+    fn theoretical_sizes_add_up_block_by_block() {
+        use CumulativeCharset::*;
+        assert_eq!(CjkBasic.theoretical_size(None), 20992);
+        assert_eq!(ToA.theoretical_size(None), 20992 + 6592);
+        assert_eq!(ToB.theoretical_size(None), 20992 + 6592 + 42720);
+        // 「到 I 區」比「到 H 區」多的正好是擴展 I 區，「到 G 區」不含它。
+        assert_eq!(
+            ToH.theoretical_size(None),
+            ToG.theoretical_size(None) + block_size("cjk_h").unwrap()
+        );
+        assert_eq!(
+            ToI.theoretical_size(None),
+            ToH.theoretical_size(None) + block_size("cjk_i").unwrap()
+        );
+        assert_eq!(Gb2312.theoretical_size(None), 0);
+    }
+
+    #[test]
+    fn table_sizes_count_flagged_records_and_filter_keeps_input_order() {
+        let mut data = CharsetData::new();
+        data.insert(
+            "的".into(),
+            CharsetRecord {
+                is_gb2312: true,
+                is_tonggui: true,
+                is_guozi: false,
+            },
+        );
+        data.insert(
+            "麼".into(),
+            CharsetRecord {
+                is_gb2312: false,
+                is_tonggui: true,
+                is_guozi: true,
+            },
+        );
+        assert_eq!(CumulativeCharset::Gb2312.theoretical_size(Some(&data)), 1);
+        assert_eq!(CumulativeCharset::Tonggui.theoretical_size(Some(&data)), 2);
+        let kept = CumulativeCharset::Tonggui.filter(["麼", "a", "的"], Some(&data));
+        assert_eq!(kept, vec!["麼", "的"]);
+    }
 
     #[test]
     fn basic_block_contains_common_characters() {

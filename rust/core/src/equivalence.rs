@@ -22,6 +22,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::code_table::{freq_of, CodeTable, Frequency};
+use crate::frequency::array_index;
+use crate::js;
 
 /// 碼對 → 當量值。鍵是兩個字符的字符串，如 `"df"`。
 pub type EquivTable = HashMap<String, f64>;
@@ -144,12 +146,32 @@ pub fn replace_selection_key(code: &str, keys: &SelectionKeys) -> String {
 }
 
 /// 相鄰碼對的頻率：每個字的字頻，記到它編碼裏每一對相鄰按鍵上。
+///
+/// 要逐位元重現網站的數，用 [`ordered_pair_frequencies`]：`HashMap` 的遍歷次序每次
+/// 運行都不同，拿它求和，結果會在末幾位上飄。
 pub fn pair_frequencies(
     table: &CodeTable,
     frequency: &Frequency,
     normalization: &CodeNormalization,
 ) -> HashMap<String, f64> {
-    let mut pairs: HashMap<String, f64> = HashMap::new();
+    ordered_pair_frequencies(table, frequency, normalization)
+        .into_iter()
+        .collect()
+}
+
+/// 同 [`pair_frequencies`]，但按 JS 物件 `pairFrequencies` 的鍵序排列：碼對第一次
+/// 出現的次序，「陣列索引」形的碼對（`"12"`、`"22"` 這種，第十幾選的選重數字會
+/// 拼出來）按數值升序排在最前。每個碼對的頻率按碼表次序累加。
+///
+/// 對應 `speedEquivalentService.ts:計算編碼對頻率`。[`weighted_equivalent`] 的逐碼對
+/// 聚合按這個次序求和，所以與網站逐位元一致。
+pub fn ordered_pair_frequencies(
+    table: &CodeTable,
+    frequency: &Frequency,
+    normalization: &CodeNormalization,
+) -> Vec<(String, f64)> {
+    let mut pairs: Vec<(String, f64)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
 
     for entry in table {
         let Some(raw) = entry.codes.first() else {
@@ -161,10 +183,22 @@ pub fn pair_frequencies(
         }
         let code = normalization.apply(raw);
         for pair in adjacent_pairs(&code) {
-            *pairs.entry(pair).or_insert(0.0) += freq;
+            match index.get(&pair) {
+                Some(&i) => pairs[i].1 += freq,
+                None => {
+                    index.insert(pair.clone(), pairs.len());
+                    pairs.push((pair, freq));
+                }
+            }
         }
     }
 
+    if pairs.iter().any(|(p, _)| array_index(p).is_some()) {
+        pairs.sort_by_key(|(p, _)| match array_index(p) {
+            Some(n) => (0, n),
+            None => (1, 0),
+        });
+    }
     pairs
 }
 
@@ -224,15 +258,35 @@ pub fn weighted_equivalent(
             })
             .sum(),
         Aggregation::PerPair => {
-            let pairs = pair_frequencies(table, frequency, normalization);
-            equivalent_from_pairs(&pairs, equiv, unknown)
+            let pairs = ordered_pair_frequencies(table, frequency, normalization);
+            equivalent_from_pair_iter(pairs.iter().map(|(p, f)| (p.as_str(), *f)), equiv, unknown)
         }
     }
 }
 
 /// 從已算好的碼對頻率求加權當量（逐碼對聚合）。
+///
+/// 求和次序是 `HashMap` 的遍歷次序，末幾位不穩定；要與網站逐位元一致，用
+/// [`equivalent_from_ordered_pairs`]。
 pub fn equivalent_from_pairs(
     pairs: &HashMap<String, f64>,
+    equiv: &EquivTable,
+    unknown: UnknownPair,
+) -> f64 {
+    equivalent_from_pair_iter(pairs.iter().map(|(p, f)| (p.as_str(), *f)), equiv, unknown)
+}
+
+/// 同 [`equivalent_from_pairs`]，按給定次序求和（[`ordered_pair_frequencies`] 的輸出）。
+pub fn equivalent_from_ordered_pairs(
+    pairs: &[(String, f64)],
+    equiv: &EquivTable,
+    unknown: UnknownPair,
+) -> f64 {
+    equivalent_from_pair_iter(pairs.iter().map(|(p, f)| (p.as_str(), *f)), equiv, unknown)
+}
+
+fn equivalent_from_pair_iter<'a>(
+    pairs: impl Iterator<Item = (&'a str, f64)>,
     equiv: &EquivTable,
     unknown: UnknownPair,
 ) -> f64 {
@@ -326,6 +380,42 @@ pub fn equivalent_distribution(
         .collect();
 
     out.sort_by(|a, b| b.equiv_value.total_cmp(&a.equiv_value));
+    out
+}
+
+/// 只留某一級簡碼的碼表：簡碼夠短、且以空格或上屏鍵結尾的字用簡碼，其餘用全碼。
+///
+/// 對應 `speedEquivalentService.ts` 的 `生成一級簡碼加選重鍵表`（`max_len = 2`）與
+/// `生成二級簡碼加選重鍵表`（`max_len = 3`），兩支只差這一個數。兩張輸入表都該是
+/// 帶選重鍵的（[`DerivedTables`] 的 `short_with_selection` / `full_with_selection`），
+/// 所以「長度 ≤ 2」數的是含上屏鍵的擊鍵數：`a_` 是一級簡碼，`ab_` 不是。
+///
+/// 次序照簡碼表；判定用 JS 的長度與末碼元。上屏鍵恆含 `_`，`commit_keys` 是額外的
+/// （網站 CLI 傳空表）。全碼表裏沒有的字被丟掉。
+///
+/// [`DerivedTables`]: crate::table_text::DerivedTables
+pub fn short_table_up_to(
+    short_with_selection: &CodeTable,
+    full_with_selection: &CodeTable,
+    max_len: usize,
+    commit_keys: &[String],
+) -> CodeTable {
+    let mut out = CodeTable::new();
+    for entry in short_with_selection {
+        let Some(short) = entry.codes.first().filter(|c| !c.is_empty()) else {
+            continue;
+        };
+        let ends_with_commit = js::last_code_unit(short)
+            .is_some_and(|last| last == "_" || commit_keys.contains(&last));
+        if js::length(short) <= max_len && ends_with_commit {
+            out.push(entry.character.clone(), vec![short.clone()]);
+        } else if let Some(full) = full_with_selection
+            .primary_code(&entry.character)
+            .filter(|c| !c.is_empty())
+        {
+            out.push(entry.character.clone(), vec![full.to_string()]);
+        }
+    }
     out
 }
 
@@ -512,5 +602,31 @@ mod tests {
         assert!((d[0].frequency_ratio - 0.25).abs() < 1e-12);
         assert!((d[1].equiv_value - 1.0).abs() < 1e-9);
         assert!((d[1].frequency_ratio - 0.75).abs() < 1e-12);
+    }
+
+    #[test]
+    fn short_tiers_keep_short_codes_that_end_in_a_commit_key() {
+        let short =
+            CodeTable::from_pairs([("的", "e_"), ("是", "ab_"), ("我", "ba"), ("了", "a2")]);
+        let full = CodeTable::from_pairs([
+            ("的", "dwke"),
+            ("是", "jfhi"),
+            ("我", "trap"),
+            ("了", "lele"),
+        ]);
+        let first = short_table_up_to(&short, &full, 2, &[]);
+        let got: Vec<(&str, &str)> = first
+            .iter()
+            .map(|e| (e.character.as_str(), e.codes[0].as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![("的", "e_"), ("是", "jfhi"), ("我", "trap"), ("了", "lele")]
+        );
+        let second = short_table_up_to(&short, &full, 3, &[]);
+        assert_eq!(second.primary_code("是"), Some("ab_"));
+        // 額外的上屏鍵：以 a 結尾的 ba 也算。
+        let extra = short_table_up_to(&short, &full, 2, &["a".to_string()]);
+        assert_eq!(extra.primary_code("我"), Some("ba"));
     }
 }

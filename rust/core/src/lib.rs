@@ -24,6 +24,10 @@ pub mod code_table;
 pub mod duplicate;
 pub mod equivalence;
 pub mod ergonomics;
+pub mod frequency;
+mod js;
 pub mod short_code;
+pub mod table_text;
 
 pub use code_table::{CodeTable, Entry, Frequency};
+pub use frequency::OrderedFrequency;

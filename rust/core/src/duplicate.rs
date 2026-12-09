@@ -103,17 +103,19 @@ pub fn dynamic_selection(
     }
 
     let mut duplicate_mass = 0.0;
-    for freqs in groups {
+    for mut freqs in groups {
         if freqs.len() < 2 {
             continue;
         }
-        let first = match order {
-            // f64 沒有全序（NaN），所以不能用 sort/max 的 Ord 版本。字頻不該是
-            // NaN，但一個壞掉的輸入不應該讓整個計算 panic。
-            CandidateOrder::ByFrequency => freqs.iter().copied().fold(f64::MIN, f64::max),
-            CandidateOrder::AsListed => freqs[0],
-        };
-        let sum: f64 = freqs.iter().sum();
+        if order == CandidateOrder::ByFrequency {
+            // 穩定排序、按排好的次序求和，與 TS 那份（`charFreqs.sort((a, b) => b.freq
+            // - a.freq)` 之後 `reduce`）逐位元一致；換個次序加，結果可差幾個 ULP，而
+            // 組內和減首選是相近的兩數相減，相對誤差會放大。f64 沒有全序，NaN 當
+            // 相等——JS 的比較函數返回 NaN 時也是這麼處理的。
+            freqs.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        let first = freqs[0];
+        let sum = freqs.iter().fold(0.0, |acc, f| acc + f);
         duplicate_mass += sum - first;
     }
 
@@ -222,6 +224,56 @@ pub fn static_duplicates(table: &CodeTable, charset: Option<&HashSet<String>>) -
         },
         unique_codes,
         duplicate_chars,
+    }
+}
+
+/// 最大候選個數的結果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaximumCandidates {
+    /// 一個編碼上最多掛了幾個字。集內一個字都沒有時為 0。
+    pub max_candidates: usize,
+    /// 掛滿這麼多字的全部編碼，按該編碼第一個字在碼表裏出現的次序。
+    pub codes: Vec<String>,
+}
+
+/// 最大候選個數：字集內，同一個首選編碼最多掛幾個字，以及是哪幾個編碼。
+///
+/// 對應 `maximum-candidates.ts:analyzeMaximumCandidates`（網站的
+/// `maximumCandidatesService.ts:getMaximumCandidates` 同義）。網站傳的是**全碼表**。
+/// 按碼表次序遍歷落在字集裏的字（`in_charset`），按首選編碼分組；`codes` 的次序就是
+/// 分組第一次出現的次序，即 JS `Map` 的插入次序。字集內沒有字時 `codes` 為空。
+pub fn maximum_candidates(
+    table: &CodeTable,
+    in_charset: impl Fn(&str) -> bool,
+) -> MaximumCandidates {
+    let mut groups: Vec<(&str, usize)> = Vec::new();
+    let mut position: HashMap<&str, usize> = HashMap::new();
+
+    for entry in table {
+        if !in_charset(&entry.character) {
+            continue;
+        }
+        let Some(code) = entry.codes.first().filter(|c| !c.is_empty()) else {
+            continue;
+        };
+        match position.get(code.as_str()) {
+            Some(&i) => groups[i].1 += 1,
+            None => {
+                position.insert(code.as_str(), groups.len());
+                groups.push((code.as_str(), 1));
+            }
+        }
+    }
+
+    let max_candidates = groups.iter().map(|g| g.1).max().unwrap_or(0);
+    let codes = groups
+        .iter()
+        .filter(|g| g.1 == max_candidates)
+        .map(|g| g.0.to_string())
+        .collect();
+    MaximumCandidates {
+        max_candidates,
+        codes,
     }
 }
 
@@ -399,5 +451,28 @@ mod tests {
         assert_eq!(d[1].character, "底");
         assert_eq!(d[1].rank, 3);
         assert_eq!(d[0].candidates, vec!["的", "得", "底"]);
+    }
+
+    #[test]
+    fn maximum_candidates_lists_every_code_that_ties_in_table_order() {
+        let t = table(&[
+            ("甲", "bb"),
+            ("乙", "aa"),
+            ("丙", "aa"),
+            ("丁", "bb"),
+            ("戊", "cc"),
+            ("己", "cc"),
+            ("庚", "cc"),
+        ]);
+        let all = maximum_candidates(&t, |_| true);
+        assert_eq!(all.max_candidates, 3);
+        assert_eq!(all.codes, vec!["cc"]);
+        // 去掉 庚 之後三組各兩個字：按各組第一個字的次序列出。
+        let some = maximum_candidates(&t, |c| c != "庚");
+        assert_eq!(some.max_candidates, 2);
+        assert_eq!(some.codes, vec!["bb", "aa", "cc"]);
+        let none = maximum_candidates(&t, |_| false);
+        assert_eq!(none.max_candidates, 0);
+        assert!(none.codes.is_empty());
     }
 }
