@@ -16,4 +16,11 @@ export interface CJKBlock {
    * 名義上界會把未分配的碼位也算進來。
    */
   end: number
+  /**
+   * Unicode 分給該區塊的**名義**上界（閉區間）。與 `end` 相等表示已填滿。
+   *
+   * 判斷字集歸屬一律用 `end`。這一欄只在要說明「這一區還空着幾格」時用——
+   * 十一個區塊裏有六個兩者不等（D/E/F/G/I/J），共空着 31 格。
+   */
+  nominalEnd: number
 }

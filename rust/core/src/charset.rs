@@ -17,39 +17,52 @@ use serde::{Deserialize, Serialize};
 
 /// 一個 Unicode 區塊。`start` / `end` 都是閉區間。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Block {
     pub id: &'static str,
     pub name: &'static str,
     pub start: u32,
+    /// 該區塊**實際填充到**的碼位（閉區間）。理論字符數按它算。
     pub end: u32,
+    /// Unicode 分給該區塊的**名義**上界（閉區間）。與 `end` 相等表示已填滿。
+    ///
+    /// 判斷一個字是不是漢字一律用 `end`——名義上界會把未分配的碼位也算進來。
+    /// 這一欄只在要說明「這個區塊還空着幾格」時用。
+    pub nominal_end: u32,
 }
 
-/// Unicode 18.0。`end` 記的是該區塊**實際填充到**的碼位，不是區塊的名義上界——
-/// 判斷一個字是不是漢字時，名義上界會把未分配的碼位也算進來。
+/// Unicode 18.0。每個區塊兩個上界：`end` 是**實際填充到**的碼位，判斷一個字是不
+/// 是漢字、算理論字符數都用它；`nominal_end` 是 Unicode 分給該區塊的名義上界，只
+/// 在要說明「這一區還空着幾格」時用。十一個區塊裏有六個兩者不等（D/E/F/G/I/J），
+/// 共空着 31 格。
 pub const CJK_BLOCKS: &[Block] = &[
     Block {
         id: "cjk_basic",
         name: "CJK基本區",
         start: 0x4E00,
         end: 0x9FFF,
+        nominal_end: 0x9FFF,
     },
     Block {
         id: "cjk_a",
         name: "CJK擴展A區",
         start: 0x3400,
         end: 0x4DBF,
+        nominal_end: 0x4DBF,
     },
     Block {
         id: "cjk_b",
         name: "CJK擴展B區",
         start: 0x20000,
         end: 0x2A6DF,
+        nominal_end: 0x2A6DF,
     },
     Block {
         id: "cjk_c",
         name: "CJK擴展C區",
         start: 0x2A700,
         end: 0x2B73F,
+        nominal_end: 0x2B73F,
     },
     Block {
         id: "cjk_d",
@@ -60,42 +73,49 @@ pub const CJK_BLOCKS: &[Block] = &[
         // 個都沒動。小篆那一區（U+3D000〜U+3FC3F）不進這張表：它不是 CJK 統一表意文
         // 字，進來會改變「這個字算不算漢字」，而今天全樹沒有一處要處理篆字。
         end: 0x2B81E,
+        nominal_end: 0x2B81F,
     },
     Block {
         id: "cjk_e",
         name: "CJK擴展E區",
         start: 0x2B820,
         end: 0x2CEAD,
+        nominal_end: 0x2CEAF,
     },
     Block {
         id: "cjk_f",
         name: "CJK擴展F區",
         start: 0x2CEB0,
         end: 0x2EBE0,
+        nominal_end: 0x2EBEF,
     },
     Block {
         id: "cjk_i",
         name: "CJK擴展I區",
         start: 0x2EBF0,
         end: 0x2EE5D,
+        nominal_end: 0x2EE5F,
     },
     Block {
         id: "cjk_g",
         name: "CJK擴展G區",
         start: 0x30000,
         end: 0x3134A,
+        nominal_end: 0x3134F,
     },
     Block {
         id: "cjk_h",
         name: "CJK擴展H區",
         start: 0x31350,
         end: 0x323AF,
+        nominal_end: 0x323AF,
     },
     Block {
         id: "cjk_j",
         name: "CJK擴展J區",
         start: 0x323B0,
         end: 0x33479,
+        nominal_end: 0x3347F,
     },
 ];
 
@@ -374,6 +394,61 @@ impl CumulativeCharset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_block_is_filled_up_to_at_most_its_nominal_bound() {
+        for b in CJK_BLOCKS {
+            assert!(b.start <= b.end, "{}: start 超過 end", b.id);
+            assert!(
+                b.end <= b.nominal_end,
+                "{}: 填充上界 {:X} 超出名義上界 {:X}",
+                b.id,
+                b.end,
+                b.nominal_end
+            );
+        }
+
+        // 這六個區還没填滿，名義上界高於填充上界；其餘五個相等。
+        // 六個加起來共空着 31 格（D 1、E 2、F 15、G 5、I 2、J 6）。
+        let 没填滿: Vec<&str> = CJK_BLOCKS
+            .iter()
+            .filter(|b| b.end != b.nominal_end)
+            .map(|b| b.id)
+            .collect();
+        assert_eq!(
+            没填滿,
+            vec!["cjk_d", "cjk_e", "cjk_f", "cjk_i", "cjk_g", "cjk_j"]
+        );
+
+        assert_eq!(block("cjk_d").unwrap().nominal_end, 0x2B81F);
+        assert_eq!(block("cjk_j").unwrap().nominal_end, 0x3347F);
+    }
+
+    /// TS 那一側（`ts/types/cjk-blocks.ts`）寫的是 `nominalEnd`，靠的是 `Block` 上
+    /// 那個 `rename_all = "camelCase"`。拿掉它，wasm 會改發 `nominal_end`，而 TS
+    /// 只會讀到 `undefined`——不報錯，所以在這裏釘住。
+    #[test]
+    fn the_wasm_payload_uses_the_names_ts_reads() {
+        let json = serde_json::to_string(&CJK_BLOCKS[0]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let o = v.as_object().unwrap();
+        let mut keys: Vec<&str> = o.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec!["end", "id", "name", "nominalEnd", "start"]);
+
+        let d = serde_json::to_value(block("cjk_d").unwrap()).unwrap();
+        assert_eq!(d["end"], 0x2B81E);
+        assert_eq!(d["nominalEnd"], 0x2B81F);
+    }
+
+    #[test]
+    fn membership_follows_the_filled_bound_not_the_nominal_one() {
+        // U+2B81E 𫠞 是 Unicode 18.0 加的，擴D 的最後一個字。
+        assert!(is_in_block("\u{2B81E}", "cjk_d"));
+        // U+2B81F 是名義上界，至今未分配——按名義上界判就會把它當成漢字。
+        assert!(!is_in_block("\u{2B81F}", "cjk_d"));
+        assert!(blocks_of("\u{2B81F}").is_empty());
+    }
 
     #[test]
     fn cumulative_names_round_trip_and_keep_the_site_order() {
