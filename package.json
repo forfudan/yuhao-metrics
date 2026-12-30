@@ -1,6 +1,6 @@
 {
   "name": "@forfudan/yuhao-metrics",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Metrics calculation library for Chinese input methods",
   "type": "module",
   "main": "./dist/index.cjs",
