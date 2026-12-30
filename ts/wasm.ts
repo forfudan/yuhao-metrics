@@ -23,6 +23,7 @@ interface WasmModule {
   dynamic_selection(codeTableJson: string, frequencyJson: string, asListed: boolean): unknown
   dynamic_selection_from_selection_keys(codeTableJson: string, frequencyJson: string): unknown
   non_first_duplicates(codeTableJson: string, frequencyJson: string, asListed: boolean): unknown
+  maximum_candidates(codeTableJson: string, charsetJson: string | null): unknown
 
   pair_frequencies(
     codeTableJson: string,
@@ -40,6 +41,13 @@ interface WasmModule {
     unknown: UnknownPair | undefined
   ): number
   code_equivalent(code: string, equivTableJson: string, unknown: UnknownPair | undefined): number
+  character_equivalents(
+    codeTableJson: string,
+    equivTableJson: string,
+    selectionKeysJson: string | undefined,
+    padTo: number | undefined,
+    unknown: UnknownPair | undefined
+  ): unknown
   equivalent_distribution(
     pairFrequenciesJson: string,
     equivTableJson: string,
@@ -48,6 +56,35 @@ interface WasmModule {
     step: number
   ): unknown
   replace_selection_key(code: string, selectionKeysJson: string): string
+  short_table_up_to(
+    shortTableJson: string,
+    fullTableJson: string,
+    maxLen: number,
+    commitKeysJson: string
+  ): unknown
+
+  clean_corpus(raw: string): string
+  continuous_equivalent(
+    corpus: string,
+    codeTableJson: string,
+    equivTableJson: string,
+    selectionKeysJson: string | undefined,
+    window: number,
+    samples: number,
+    seed: number
+  ): unknown
+  short_code_tier_equivalents(
+    corpus: string,
+    fullTableJson: string,
+    shortTableJson: string,
+    frequencyJson: string,
+    maxCodeLength: number,
+    equivTableJson: string,
+    selectionKeysJson: string | undefined,
+    window: number,
+    samples: number,
+    seed: number
+  ): unknown
 
   key_counts(
     codeTableJson: string,
@@ -69,6 +106,16 @@ interface WasmModule {
     maxCodeLength: number,
     nsJson: string
   ): unknown
+  short_code_efficiency_by_rank(
+    frequencyJson: string,
+    shortTableJson: string,
+    fullTableJson: string,
+    maxCodeLength: number,
+    nsJson: string
+  ): unknown
+
+  parse_code_table(text: string, separator: string, firstColumn: string): unknown
+  derive_tables(rowsJson: string, maxCodeLength: number, terminatorsJson: string): unknown
 
   cjk_blocks(): unknown
   cumulative_block_order(): unknown

@@ -3,7 +3,7 @@
  */
 
 import type { CharFrequency, CodeTable, EquivTable, SelectionKeys } from '../types/code-table.js'
-import type { EquivBucket } from '../types/stats.js'
+import type { CharacterEquivalent, EquivBucket } from '../types/stats.js'
 import { getWasmModule, serializeCodeTable } from '../wasm.js'
 import type { UnknownPair } from '../wasm.js'
 
@@ -35,19 +35,25 @@ function keysJson(normalization: CodeNormalization): string | undefined {
   return normalization.selectionKeys ? JSON.stringify(normalization.selectionKeys) : undefined
 }
 
-/** 相鄰碼對的頻率：每個字的字頻，記到它編碼裏每一對相鄰按鍵上。 */
+/**
+ * 相鄰碼對的頻率：每個字的字頻，記到它編碼裏每一對相鄰按鍵上。
+ *
+ * 鍵序是碼對在碼表裏第一次出現的次序，每次運行都相同。
+ */
 export async function calculatePairFrequencies(
   codeTable: CodeTable,
   charFrequency: CharFrequency,
   normalization: CodeNormalization = {}
 ): Promise<Record<string, number>> {
   const wasm = await getWasmModule()
-  return wasm.pair_frequencies(
-    serializeCodeTable(codeTable),
-    JSON.stringify(charFrequency),
-    keysJson(normalization),
-    normalization.padTo
-  ) as Record<string, number>
+  return Object.fromEntries(
+    wasm.pair_frequencies(
+      serializeCodeTable(codeTable),
+      JSON.stringify(charFrequency),
+      keysJson(normalization),
+      normalization.padTo
+    ) as [string, number][]
+  )
 }
 
 /** 字頻加權速度當量。 */
@@ -77,6 +83,22 @@ export async function calculateCodeEquivalent(
 ): Promise<number> {
   const wasm = await getWasmModule()
   return wasm.code_equivalent(code, JSON.stringify(equivTable), unknown)
+}
+
+/** 逐字列出首選編碼的速度當量，按碼表次序。 */
+export async function calculateCharacterEquivalents(
+  codeTable: CodeTable,
+  equivTable: EquivTable,
+  options: CodeNormalization & { unknown?: UnknownPair } = {}
+): Promise<CharacterEquivalent[]> {
+  const wasm = await getWasmModule()
+  return wasm.character_equivalents(
+    serializeCodeTable(codeTable),
+    JSON.stringify(equivTable),
+    keysJson(options),
+    options.padTo,
+    options.unknown
+  ) as CharacterEquivalent[]
 }
 
 /** 把碼對按當量值分檔（默認 1.0–2.1，每 0.1 一檔），按當量降序返回。 */
@@ -112,4 +134,27 @@ export async function replaceSelectionKey(
 ): Promise<string> {
   const wasm = await getWasmModule()
   return wasm.replace_selection_key(code, JSON.stringify(selectionKeys))
+}
+
+/**
+ * 只留某一級簡碼的碼表：簡碼不超過 `maxLen` 鍵、且以空格（`_`）或上屏鍵結尾的字用
+ * 簡碼，其餘用全碼。
+ *
+ * 兩張表都該帶選重鍵，所以 `maxLen` 數的是含上屏鍵的擊鍵數：一級簡碼傳 2，二級傳 3。
+ */
+export async function shortTableUpTo(
+  shortWithSelection: CodeTable,
+  fullWithSelection: CodeTable,
+  maxLen: number,
+  commitKeys: string[] = []
+): Promise<Map<string, string>> {
+  const wasm = await getWasmModule()
+  return new Map(
+    wasm.short_table_up_to(
+      serializeCodeTable(shortWithSelection),
+      serializeCodeTable(fullWithSelection),
+      maxLen,
+      JSON.stringify(commitKeys)
+    ) as [string, string][]
+  )
 }

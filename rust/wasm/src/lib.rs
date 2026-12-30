@@ -3,12 +3,13 @@
 //! 每個導出函數都是「解析 → 調 core → 序列化」三行。看見這裏出現 `if` 或者算術，
 //! 就是有東西寫錯了地方。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 use yuhao_metrics_core as core;
 use yuhao_metrics_core::code_table::{CodeTable, Frequency};
+use yuhao_metrics_core::OrderedFrequency;
 
 #[wasm_bindgen(start)]
 pub fn init() {
@@ -67,6 +68,22 @@ fn to_code_table(json: &str) -> Result<CodeTable, JsValue> {
         TableJson::Unordered(map) => map.into_iter().for_each(|(c, k)| push(c, k)),
     }
     Ok(table)
+}
+
+/// 碼表的首選編碼，每字一碼。
+fn to_code_map(json: &str) -> Result<HashMap<String, String>, JsValue> {
+    Ok(to_code_table(json)?
+        .iter()
+        .filter_map(|e| Some((e.character.clone(), e.codes.first()?.clone())))
+        .collect())
+}
+
+/// 碼表的首選編碼，按表的次序出成 `[["的", "dwke"], …]`。
+fn code_pairs(table: &CodeTable) -> Vec<(&str, &str)> {
+    table
+        .iter()
+        .filter_map(|e| Some((e.character.as_str(), e.codes.first()?.as_str())))
+        .collect()
 }
 
 fn candidate_order(as_listed: bool) -> core::duplicate::CandidateOrder {
@@ -141,6 +158,22 @@ pub fn non_first_duplicates(
     ))
 }
 
+/// 最大候選個數。`charset_json` 傳 `null` 統計全表，或傳一個字符數組。
+#[wasm_bindgen]
+pub fn maximum_candidates(
+    code_table_json: &str,
+    charset_json: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let table = to_code_table(code_table_json)?;
+    let charset: Option<HashSet<String>> = charset_json
+        .as_deref()
+        .map(|j| parse("字符集", j))
+        .transpose()?;
+    emit(&core::duplicate::maximum_candidates(&table, |c| {
+        charset.as_ref().is_none_or(|set| set.contains(c))
+    }))
+}
+
 // ── 當量 ─────────────────────────────────────────────────────────────────────
 
 fn normalization(
@@ -173,7 +206,7 @@ fn unknown_pair(unknown: Option<String>) -> Result<core::equivalence::UnknownPai
     }
 }
 
-/// 相鄰碼對頻率。
+/// 相鄰碼對頻率，出成 `[["dw", 0.04], …]`，次序見 core 的 `ordered_pair_frequencies`。
 #[wasm_bindgen]
 pub fn pair_frequencies(
     code_table_json: &str,
@@ -184,7 +217,7 @@ pub fn pair_frequencies(
     let table = to_code_table(code_table_json)?;
     let frequency: Frequency = parse("字頻", frequency_json)?;
     let norm = normalization(selection_keys_json, pad_to)?;
-    emit(&core::equivalence::pair_frequencies(
+    emit(&core::equivalence::ordered_pair_frequencies(
         &table, &frequency, &norm,
     ))
 }
@@ -234,7 +267,27 @@ pub fn code_equivalent(
     ))
 }
 
-/// 當量分檔，按當量降序。
+/// 逐字的速度當量，按碼表次序。`code` 是整理成實際按鍵之後的編碼。
+#[wasm_bindgen]
+pub fn character_equivalents(
+    code_table_json: &str,
+    equiv_table_json: &str,
+    selection_keys_json: Option<String>,
+    pad_to: Option<usize>,
+    unknown: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let table = to_code_table(code_table_json)?;
+    let equiv: core::equivalence::EquivTable = parse("當量表", equiv_table_json)?;
+    let norm = normalization(selection_keys_json, pad_to)?;
+    emit(&core::equivalence::character_equivalents(
+        &table,
+        &equiv,
+        &norm,
+        unknown_pair(unknown)?,
+    ))
+}
+
+/// 當量分檔，按當量降序。碼對照 JSON 裏的次序求和。
 #[wasm_bindgen]
 pub fn equivalent_distribution(
     pair_frequencies_json: &str,
@@ -243,14 +296,17 @@ pub fn equivalent_distribution(
     high: f64,
     step: f64,
 ) -> Result<JsValue, JsValue> {
-    let pairs: HashMap<String, f64> = parse("碼對頻率", pair_frequencies_json)?;
+    let pairs: OrderedFrequency = parse("碼對頻率", pair_frequencies_json)?;
+    let pairs: Vec<(String, f64)> = pairs.iter().map(|(p, f)| (p.to_string(), f)).collect();
     let equiv: core::equivalence::EquivTable = parse("當量表", equiv_table_json)?;
-    emit(&core::equivalence::equivalent_distribution(
-        &pairs,
-        &equiv,
-        (low, high),
-        step,
-    ))
+    emit(
+        &core::equivalence::equivalent_distribution_from_ordered_pairs(
+            &pairs,
+            &equiv,
+            (low, high),
+            step,
+        ),
+    )
 }
 
 /// 把編碼末尾的選重數字換成方案實際使用的按鍵。
@@ -260,9 +316,113 @@ pub fn replace_selection_key(code: &str, selection_keys_json: &str) -> Result<St
     Ok(core::equivalence::replace_selection_key(code, &keys))
 }
 
+/// 只留某一級簡碼的碼表，出成 `[["的", "d_"], …]`。
+#[wasm_bindgen]
+pub fn short_table_up_to(
+    short_table_json: &str,
+    full_table_json: &str,
+    max_len: usize,
+    commit_keys_json: &str,
+) -> Result<JsValue, JsValue> {
+    let short = to_code_table(short_table_json)?;
+    let full = to_code_table(full_table_json)?;
+    let commit_keys: Vec<String> = parse("上屏鍵列表", commit_keys_json)?;
+    let table = core::equivalence::short_table_up_to(&short, &full, max_len, &commit_keys);
+    emit(&code_pairs(&table))
+}
+
+// ── 連續文本當量 ─────────────────────────────────────────────────────────────
+
+/// 語料清洗：只留漢字與「，。」。
+#[wasm_bindgen]
+pub fn clean_corpus(raw: &str) -> String {
+    core::continuous::clean_corpus(raw)
+}
+
+fn stringify_error(e: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&e.to_string())
+}
+
+/// 一張碼表的連續文本當量。`corpus` 是清洗過的語料。
+#[wasm_bindgen]
+pub fn continuous_equivalent(
+    corpus: &str,
+    code_table_json: &str,
+    equiv_table_json: &str,
+    selection_keys_json: Option<String>,
+    window: usize,
+    samples: usize,
+    seed: u32,
+) -> Result<JsValue, JsValue> {
+    let equiv: core::equivalence::EquivTable = parse("當量表", equiv_table_json)?;
+    let stats = core::continuous::continuous_equivalent(
+        &core::continuous::Corpus::from_cleaned(corpus),
+        &to_code_map(code_table_json)?,
+        &equiv,
+        &normalization(selection_keys_json, None)?.selection_keys,
+        &core::continuous::SamplingOptions {
+            window,
+            samples,
+            seed,
+        },
+    )
+    .map_err(stringify_error)?;
+    emit(&stats)
+}
+
+#[derive(serde::Serialize)]
+struct TierJson {
+    tier: String,
+    short_code_count: usize,
+    stats: core::continuous::ContinuousStats,
+}
+
+/// 一個字頻下各簡碼檔的連續文本當量。
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn short_code_tier_equivalents(
+    corpus: &str,
+    full_table_json: &str,
+    short_table_json: &str,
+    frequency_json: &str,
+    max_code_length: usize,
+    equiv_table_json: &str,
+    selection_keys_json: Option<String>,
+    window: usize,
+    samples: usize,
+    seed: u32,
+) -> Result<JsValue, JsValue> {
+    let frequency: OrderedFrequency = parse("字頻", frequency_json)?;
+    let equiv: core::equivalence::EquivTable = parse("當量表", equiv_table_json)?;
+    let tiers = core::continuous::short_code_tier_equivalents(
+        &core::continuous::Corpus::from_cleaned(corpus),
+        &to_code_map(full_table_json)?,
+        &to_code_map(short_table_json)?,
+        &frequency,
+        max_code_length,
+        &equiv,
+        &normalization(selection_keys_json, None)?.selection_keys,
+        &core::continuous::SamplingOptions {
+            window,
+            samples,
+            seed,
+        },
+    )
+    .map_err(stringify_error)?;
+    let tiers: Vec<TierJson> = tiers
+        .into_iter()
+        .map(|t| TierJson {
+            tier: t.tier.label(),
+            short_code_count: t.short_code_count,
+            stats: t.stats,
+        })
+        .collect();
+    emit(&tiers)
+}
+
 // ── 人機工程 ─────────────────────────────────────────────────────────────────
 
-/// 按鍵計數（熱力圖）。數全部編碼，`_` 記作 `space`。
+/// 按鍵計數（熱力圖），按鍵名排序。數全部編碼，`_` 記作 `space`。
 #[wasm_bindgen]
 pub fn key_counts(
     code_table_json: &str,
@@ -272,7 +432,10 @@ pub fn key_counts(
     let table = to_code_table(code_table_json)?;
     let frequency: Frequency = parse("字頻", frequency_json)?;
     let norm = normalization(selection_keys_json, None)?;
-    emit(&core::ergonomics::key_counts(&table, &frequency, &norm))
+    let counts: BTreeMap<_, _> = core::ergonomics::key_counts(&table, &frequency, &norm)
+        .into_iter()
+        .collect();
+    emit(&counts)
 }
 
 /// 鍵位分數。`profile` 取 `"zigen"`（字根碼位）或 `"short_code"`（簡碼）。
@@ -329,6 +492,91 @@ pub fn short_code_efficiency(
         max_code_length,
         &ns,
     ))
+}
+
+/// 簡碼效率，與方案存檔逐位元一致的那一支。兩張表都該帶選重鍵。
+#[wasm_bindgen]
+pub fn short_code_efficiency_by_rank(
+    frequency_json: &str,
+    short_table_json: &str,
+    full_table_json: &str,
+    max_code_length: usize,
+    ns_json: &str,
+) -> Result<JsValue, JsValue> {
+    let frequency: OrderedFrequency = parse("字頻", frequency_json)?;
+    let ns: Vec<usize> = parse("N 值列表", ns_json)?;
+    emit(&core::short_code::short_code_efficiency_by_rank(
+        &frequency,
+        &to_code_table(short_table_json)?,
+        &to_code_table(full_table_json)?,
+        max_code_length,
+        &ns,
+    ))
+}
+
+// ── 碼表文本 ─────────────────────────────────────────────────────────────────
+
+/// 解析碼表文本，出成 `[["的", "dwke", 1], …]`，第三項是「第幾選」。一行都沒留下時是
+/// 空數組。分隔符與第一列類型的名字照方案配置（`製表符`、`字符`…）。
+#[wasm_bindgen]
+pub fn parse_code_table(
+    text: &str,
+    separator: &str,
+    first_column: &str,
+) -> Result<JsValue, JsValue> {
+    let raw = core::table_text::parse_code_table(
+        text,
+        &core::table_text::ParseOptions {
+            separator: core::table_text::Separator::from_ts_name(separator),
+            first_column: core::table_text::FirstColumn::from_ts_name(first_column),
+        },
+    )
+    .unwrap_or_default();
+    let rows: Vec<(&str, &str, usize)> = raw
+        .entries
+        .iter()
+        .map(|e| (e.character.as_str(), e.code.as_str(), e.position))
+        .collect();
+    emit(&rows)
+}
+
+/// 由 `parse_code_table` 的輸出生成四張派生表，每張出成 `[["的", "dwke"], …]`。
+#[wasm_bindgen]
+pub fn derive_tables(
+    rows_json: &str,
+    max_code_length: usize,
+    terminators_json: &str,
+) -> Result<JsValue, JsValue> {
+    let rows: Vec<(String, String, usize)> = parse("原始碼表", rows_json)?;
+    let raw = core::table_text::RawTable {
+        entries: rows
+            .into_iter()
+            .map(|(character, code, position)| core::table_text::RawEntry {
+                character,
+                code,
+                position,
+            })
+            .collect(),
+    };
+    let tables = core::table_text::derive_tables(
+        &raw,
+        &core::table_text::DeriveOptions {
+            max_code_length,
+            terminators: parse("編碼終止指示符列表", terminators_json)?,
+        },
+    );
+    emit(&HashMap::from([
+        ("full", code_pairs(&tables.full)),
+        ("short", code_pairs(&tables.short)),
+        (
+            "full_with_selection",
+            code_pairs(&tables.full_with_selection),
+        ),
+        (
+            "short_with_selection",
+            code_pairs(&tables.short_with_selection),
+        ),
+    ]))
 }
 
 // ── 字集 ─────────────────────────────────────────────────────────────────────

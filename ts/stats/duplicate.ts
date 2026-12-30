@@ -3,7 +3,12 @@
  */
 
 import type { CharFrequency, CodeTable } from '../types/code-table.js'
-import type { DynamicSelection, NonFirstDuplicate, StaticDuplicates } from '../types/stats.js'
+import type {
+  DynamicSelection,
+  MaximumCandidates,
+  NonFirstDuplicate,
+  StaticDuplicates,
+} from '../types/stats.js'
 import { getWasmModule, serializeCodeTable } from '../wasm.js'
 
 /**
@@ -82,6 +87,23 @@ export async function calculateDynamicSelectionFromSelectionKeys(
       JSON.stringify(charFrequency)
     )
   )
+}
+
+/**
+ * 最大候選個數：同一個首選編碼最多掛幾個字，以及是哪幾個編碼。
+ *
+ * `charset` 給定時只數落在該字符集裏的字。
+ */
+export async function calculateMaximumCandidates(
+  codeTable: CodeTable,
+  charset?: Iterable<string>
+): Promise<MaximumCandidates> {
+  const wasm = await getWasmModule()
+  const raw: any = wasm.maximum_candidates(
+    serializeCodeTable(codeTable),
+    charset ? JSON.stringify(Array.from(charset)) : null
+  )
+  return { maxCandidates: raw.max_candidates, codes: raw.codes }
 }
 
 /** 列出所有要按鍵選重的字符，按字頻降序。 */

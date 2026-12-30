@@ -2,9 +2,9 @@
  * 簡碼效率 —— 挑多少個字配簡碼，平均碼長能降到多少。
  */
 
-import type { CharFrequency } from '../types/code-table.js'
-import type { ShortCodeEfficiency } from '../types/stats.js'
-import { getWasmModule } from '../wasm.js'
+import type { CharFrequency, CodeTable } from '../types/code-table.js'
+import type { RankedShortCodeEfficiency, ShortCodeEfficiency } from '../types/stats.js'
+import { getWasmModule, serializeCodeTable } from '../wasm.js'
 
 /**
  * 計算簡碼效率曲線。
@@ -34,6 +34,41 @@ export async function calculateShortCodeEfficiency(
     rankedCharacters: raw.ranked_characters,
     points: raw.points.map((p: any) => ({
       shortCodeChars: p.short_code_chars,
+      weightedCodeLength: p.weighted_code_length,
+    })),
+  }
+}
+
+/**
+ * 計算簡碼效率曲線，與 yuhao-assess 的方案存檔逐位元一致。
+ *
+ * 與 `calculateShortCodeEfficiency` 的差別：
+ *
+ * - 收益並列時照字頻表的鍵序排，不按字符排。
+ * - 加權碼長除以總字頻，字頻不必歸一化。
+ * - 每個點記的是請求的 N，不是實際用上簡碼的字數。
+ *
+ * 一字多碼時，簡碼取最短的，全碼取最長的。
+ */
+export async function calculateShortCodeEfficiencyByRank(
+  charFrequency: CharFrequency,
+  shortWithSelection: CodeTable,
+  fullWithSelection: CodeTable,
+  maxCodeLength: number,
+  ns: readonly number[]
+): Promise<RankedShortCodeEfficiency> {
+  const wasm = await getWasmModule()
+  const raw: any = wasm.short_code_efficiency_by_rank(
+    JSON.stringify(charFrequency),
+    serializeCodeTable(shortWithSelection),
+    serializeCodeTable(fullWithSelection),
+    maxCodeLength,
+    JSON.stringify(ns)
+  )
+  return {
+    rankedCharacters: raw.ranked_characters,
+    points: raw.points.map((p: any) => ({
+      n: p.n,
       weightedCodeLength: p.weighted_code_length,
     })),
   }

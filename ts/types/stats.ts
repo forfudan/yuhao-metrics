@@ -40,6 +40,14 @@ export interface NonFirstDuplicate {
   rank: number
 }
 
+/** 一個字的速度當量。 */
+export interface CharacterEquivalent {
+  character: string
+  /** 選重數字已換成實際按鍵的編碼。 */
+  code: string
+  equivalent: number
+}
+
 /** 某一檔當量值上落了哪些碼對、佔多少頻率。 */
 export interface EquivBucket {
   equivValue: number
@@ -60,4 +68,63 @@ export interface ShortCodeEfficiency {
   /** 按收益降序排出的簡碼字。各 N 值的字串是它的前綴。 */
   rankedCharacters: string
   points: EfficiencyPoint[]
+}
+
+/** 按收益排名的簡碼效率曲線（方案存檔的口徑）。 */
+export interface RankedShortCodeEfficiency {
+  /** 按收益降序的前 max(N) 個簡碼字。各 N 值的字串是它的前綴。 */
+  rankedCharacters: string
+  points: {
+    /** 請求的 N 值本身，不是實際用上簡碼的字數。 */
+    n: number
+    /** 字頻加權平均碼長，越小越好。 */
+    weightedCodeLength: number
+  }[]
+}
+
+/** 最大候選個數。 */
+export interface MaximumCandidates {
+  /** 一個編碼上最多掛了幾個字。 */
+  maxCandidates: number
+  /** 掛滿這麼多字的全部編碼，按第一次出現的次序。 */
+  codes: string[]
+}
+
+/** 分佈的緊湊形式：第一個格點、格點間距、各格點的樣本個數（空格點記 0）。 */
+export interface CompactDistribution {
+  起始: number
+  步長: number
+  個數: number[]
+}
+
+/** 連續文本當量統計。鍵名就是 yuhao-assess 方案存檔裏的鍵名。 */
+export interface ContinuousStats {
+  /** 有效樣本數。 */
+  樣本數: number
+  平均數: number
+  中位數: number
+  /** 90% 分位數（VaR）。 */
+  九零分位數: number
+  /** 不小於 VaR 的樣本的均值（CVaR）。 */
+  九零條件分位數: number
+  標準差: number
+  最小值: number
+  最大值: number
+  分佈: CompactDistribution
+  /** 語料長度（UTF-16 碼元）。 */
+  語料字數: number
+  窗口長度: number
+  /** 碼表覆蓋不到的語料字數，按出現次數計。 */
+  未編碼字數: number
+  /** 當量表查得到的碼對佔比。 */
+  碼對覆蓋率: number
+}
+
+/** 某一檔簡碼的連續文本當量。 */
+export interface ShortCodeTierStats {
+  /** `'25'`…`'500'` 或 `'全部'`。有效簡碼不足的數字檔不出現。 */
+  tier: string
+  /** 這一檔真正走簡碼的字數。 */
+  shortCodeCount: number
+  stats: ContinuousStats
 }

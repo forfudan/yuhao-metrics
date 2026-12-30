@@ -1,15 +1,24 @@
 import { describe, it, expect } from 'vitest'
 import {
+  calculateCharacterEquivalents,
   calculateCodeEquivalent,
+  calculateContinuousEquivalent,
   calculateDynamicSelection,
+  calculateEquivalentDistribution,
   calculateErgoScore,
   calculateKeyCounts,
+  calculateMaximumCandidates,
+  calculatePairFrequencies,
   calculateShortCodeEfficiency,
+  calculateShortCodeEfficiencyByRank,
+  calculateShortCodeTierEquivalents,
   calculateSingleHandMass,
   calculateStaticDuplicates,
   calculateWeightedEquivalent,
   calculateNonFirstDuplicates,
+  cleanCorpus,
   replaceSelectionKey,
+  shortTableUpTo,
 } from '../ts/stats'
 import type { CodeTable, EquivTable } from '../ts/types'
 
@@ -167,5 +176,121 @@ describe('簡碼效率', () => {
     expect(r.rankedCharacters[0]).toBe('的')
     const lengths = r.points.map(p => p.weightedCodeLength)
     expect(lengths).toEqual([...lengths].sort((a, b) => b - a))
+  })
+})
+
+describe('最大候選個數', () => {
+  it('集外的字不佔候選位', async () => {
+    expect(await calculateMaximumCandidates(碼表)).toEqual({ maxCandidates: 2, codes: ['de'] })
+    expect(await calculateMaximumCandidates(碼表, ['的', '了'])).toEqual({
+      maxCandidates: 1,
+      codes: ['de', 'le'],
+    })
+  })
+})
+
+describe('碼對頻率與分檔', () => {
+  it('逐字當量用的是實際按鍵', async () => {
+    const t: CodeTable = new Map([['的', 'df2']])
+    const got = await calculateCharacterEquivalents(t, { df: 1, 'f;': 3 }, {
+      selectionKeys: { '2': ';' },
+      unknown: 'skip',
+    })
+    expect(got).toEqual([{ character: '的', code: 'df;', equivalent: 2 }])
+  })
+
+  it('鍵序是碼對第一次出現的次序', async () => {
+    const t: CodeTable = new Map([
+      ['甲', 'xyz'],
+      ['乙', 'abc'],
+    ])
+    const pairs = await calculatePairFrequencies(t, { 甲: 0.5, 乙: 0.5 })
+    expect(Object.keys(pairs)).toEqual(['xy', 'yz', 'ab', 'bc'])
+  })
+
+  it('檔位值是整齊的一位小數', async () => {
+    const d = await calculateEquivalentDistribution({ aa: 1, bb: 3 }, { aa: 1.2, bb: 1.7 })
+    expect(d.map(b => b.equivValue)).toEqual([1.7, 1.2])
+    expect(d.map(b => b.frequencyRatio)).toEqual([0.75, 0.25])
+  })
+})
+
+describe('分級簡碼表', () => {
+  it('不夠短或不以上屏鍵結尾的字退回全碼', async () => {
+    const short: CodeTable = new Map([
+      ['的', 'd_'],
+      ['是', 'ab_'],
+      ['我', 'ba'],
+    ])
+    const full: CodeTable = new Map([
+      ['的', 'dwke'],
+      ['是', 'jfhi'],
+      ['我', 'trnt'],
+    ])
+    expect([...(await shortTableUpTo(short, full, 2))]).toEqual([
+      ['的', 'd_'],
+      ['是', 'jfhi'],
+      ['我', 'trnt'],
+    ])
+    expect((await shortTableUpTo(short, full, 2, ['a'])).get('我')).toBe('ba')
+  })
+})
+
+describe('按排名的簡碼效率', () => {
+  it('記請求的 N，並列時照字頻的次序', async () => {
+    const short: CodeTable = new Map([
+      ['乙', 'b_'],
+      ['甲', 'a_'],
+    ])
+    const full: CodeTable = new Map([
+      ['乙', 'bbbb'],
+      ['甲', 'aaaa'],
+    ])
+    const r = await calculateShortCodeEfficiencyByRank({ 乙: 1, 甲: 1 }, short, full, 4, [0, 1, 9])
+    expect(r.rankedCharacters).toBe('乙甲')
+    expect(r.points).toEqual([
+      { n: 0, weightedCodeLength: 4 },
+      { n: 1, weightedCodeLength: 3 },
+      { n: 9, weightedCodeLength: 2 },
+    ])
+  })
+})
+
+describe('連續文本當量', () => {
+  const 當量表: EquivTable = { ab: 1.0, bc: 2.0, 'c,': 1.5, ',a': 1.5 }
+  const t: CodeTable = new Map([
+    ['甲', 'ab'],
+    ['乙', 'c'],
+  ])
+
+  it('窗口等於語料時只有一個值', async () => {
+    const corpus = await cleanCorpus('甲乙，x甲 1')
+    expect(corpus).toBe('甲乙，甲')
+    const s = await calculateContinuousEquivalent(corpus, t, 當量表, { window: 4, samples: 10 })
+    expect(s.樣本數).toBe(10)
+    expect(s.語料字數).toBe(4)
+    expect(s.平均數).toBeCloseTo(1.4)
+    expect(s.分佈.個數).toEqual([10])
+  })
+
+  it('語料短於窗口時拋錯', async () => {
+    await expect(calculateContinuousEquivalent('甲乙', t, 當量表)).rejects.toThrow('不足一個窗口')
+  })
+
+  it('有效簡碼不足 25 個時只剩「全部」一檔', async () => {
+    const full: CodeTable = new Map([
+      ['甲', 'abc'],
+      ['乙', 'c'],
+    ])
+    const tiers = await calculateShortCodeTierEquivalents(
+      '甲乙甲乙',
+      full,
+      t,
+      { 甲: 1, 乙: 1 },
+      4,
+      當量表,
+      { window: 2, samples: 5 }
+    )
+    expect(tiers.map(x => [x.tier, x.shortCodeCount])).toEqual([['全部', 1]])
   })
 })

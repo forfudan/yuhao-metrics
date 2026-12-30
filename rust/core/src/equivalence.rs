@@ -236,6 +236,35 @@ pub fn code_equivalent(code: &str, equiv: &EquivTable, unknown: UnknownPair) -> 
     }
 }
 
+/// 一個字的首選編碼、整理成實際按鍵之後的樣子，以及它的速度當量。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CharacterEquivalent {
+    pub character: String,
+    /// 經 [`CodeNormalization::apply`] 之後的編碼。
+    pub code: String,
+    pub equivalent: f64,
+}
+
+/// 逐字列出首選編碼的速度當量（[`code_equivalent`]），按碼表次序。沒有編碼的字略過。
+pub fn character_equivalents(
+    table: &CodeTable,
+    equiv: &EquivTable,
+    normalization: &CodeNormalization,
+    unknown: UnknownPair,
+) -> Vec<CharacterEquivalent> {
+    table
+        .iter()
+        .filter_map(|entry| {
+            let code = normalization.apply(entry.codes.first()?);
+            Some(CharacterEquivalent {
+                character: entry.character.clone(),
+                equivalent: code_equivalent(&code, equiv, unknown),
+                code,
+            })
+        })
+        .collect()
+}
+
 /// 字頻加權速度當量。
 ///
 /// `aggregation` 決定聚合方式，`normalization` 決定編碼怎麼整理，`unknown` 決定
@@ -336,8 +365,24 @@ pub struct EquivBucket {
 ///   [`UnknownPair::HandFallback`] 算分時，圖上會缺掉那些兜底的碼對。
 /// - `frequency_ratio` 的分母是**全部**碼對的頻率和（含被跳過的），所以各檔之和
 ///   可以不到 1。
+///
+/// 按碼對的字典序求和，所以結果不隨 `HashMap` 的遍歷次序飄；要照別的次序求和，用
+/// [`equivalent_distribution_from_ordered_pairs`]。
 pub fn equivalent_distribution(
     pairs: &HashMap<String, f64>,
+    equiv: &EquivTable,
+    range: (f64, f64),
+    step: f64,
+) -> Vec<EquivBucket> {
+    let mut ordered: Vec<(String, f64)> = pairs.iter().map(|(p, f)| (p.clone(), *f)).collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0));
+    equivalent_distribution_from_ordered_pairs(&ordered, equiv, range, step)
+}
+
+/// 同 [`equivalent_distribution`]，按給定次序求和（[`ordered_pair_frequencies`] 的
+/// 輸出）。對應 `speedEquivalentService.ts:計算速度當量分佈`。
+pub fn equivalent_distribution_from_ordered_pairs(
+    pairs: &[(String, f64)],
     equiv: &EquivTable,
     range: (f64, f64),
     step: f64,
@@ -351,7 +396,9 @@ pub fn equivalent_distribution(
         (range.1, range.0)
     };
     let mut buckets: HashMap<i64, (Vec<String>, f64)> = HashMap::new();
-    let total: f64 = pairs.values().sum();
+    let total = pairs.iter().fold(0.0, |sum, (_, f)| sum + f);
+    // `12 * 0.1` 是 1.2000000000000002，`12 / 10` 纔是 1.2。
+    let per_unit = 1.0 / step;
     let key = |v: f64| (v / step).round() as i64;
 
     for (pair, freq) in pairs {
@@ -372,7 +419,7 @@ pub fn equivalent_distribution(
         .map(|(k, (mut key_pairs, freq))| {
             key_pairs.sort();
             EquivBucket {
-                equiv_value: k as f64 * step,
+                equiv_value: k as f64 / per_unit,
                 key_pairs,
                 frequency_ratio: if total > 0.0 { freq / total } else { 0.0 },
             }
@@ -602,6 +649,34 @@ mod tests {
         assert!((d[0].frequency_ratio - 0.25).abs() < 1e-12);
         assert!((d[1].equiv_value - 1.0).abs() < 1e-9);
         assert!((d[1].frequency_ratio - 0.75).abs() < 1e-12);
+    }
+
+    #[test]
+    fn character_equivalents_report_the_keys_actually_pressed() {
+        let table = CodeTable::from_pairs([("的", "df2"), ("是", "dfg")]);
+        let equiv: EquivTable = [("df", 1.0), ("fg", 2.0), ("f;", 3.0)]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let norm = CodeNormalization::with_selection_keys(keys());
+        let got = character_equivalents(&table, &equiv, &norm, UnknownPair::Skip);
+        assert_eq!((got[0].code.as_str(), got[0].equivalent), ("df;", 2.0));
+        assert_eq!((got[1].code.as_str(), got[1].equivalent), ("dfg", 1.5));
+    }
+
+    #[test]
+    fn bucket_values_are_exact_decimals() {
+        let equiv: EquivTable = [("aa", 1.2), ("bb", 1.4), ("cc", 1.7), ("dd", 1.9)]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let pairs: Vec<(String, f64)> = ["aa", "bb", "cc", "dd"]
+            .into_iter()
+            .map(|p| (p.to_string(), 0.25))
+            .collect();
+        let d = equivalent_distribution_from_ordered_pairs(&pairs, &equiv, (1.0, 2.1), 0.1);
+        let values: Vec<f64> = d.iter().map(|b| b.equiv_value).collect();
+        assert_eq!(values, vec![1.9, 1.7, 1.4, 1.2]);
     }
 
     #[test]

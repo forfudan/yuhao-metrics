@@ -2,6 +2,7 @@
 export * from './types/index.js'
 export * from './stats/index.js'
 export * from './charset/index.js'
+export * from './table.js'
 export * from './data/index.js'
 export * from './utils/index.js'
 
