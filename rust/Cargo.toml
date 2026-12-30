@@ -2,7 +2,7 @@
 # 會 panic，所以 core 不依賴 wasm-bindgen 和 pyo3，才能直接 `cargo test`。
 [workspace]
 resolver = "2"
-members = ["core", "wasm", "py"]
+members = ["core", "encode", "wasm", "py"]
 
 [workspace.package]
 version = "0.4.0"

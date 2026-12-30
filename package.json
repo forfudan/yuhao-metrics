@@ -59,7 +59,7 @@
     "test": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:ui": "vitest --ui",
-    "test:rust": "cd rust && cargo test",
+    "test:rust": "cd rust && cargo test --workspace --exclude yuhao-metrics-py",
     "lint": "eslint ts tests --ext .ts",
     "lint:rust": "cd rust && cargo clippy --workspace --all-targets",
     "prepublishOnly": "pnpm run build",

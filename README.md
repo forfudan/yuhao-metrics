@@ -4,13 +4,17 @@
 
 輸入只有碼表和字頻，不涉及字根與拆分，所以五筆、倉頡、虎碼、宇浩都一樣算。
 
+倉裏另有一個獨立的 Rust 庫 [`yuhao-encode`](rust/encode)，管評分的上一步：由拆分、字根碼和規則
+算出編碼。評分不依賴它。
+
 ## 結構
 
 算法用 Rust 寫，TypeScript 和 Python 都是它的綁定。
 
 ```raw
 rust/
-├── core/    yuhao-metrics-core   算法，不依賴 wasm-bindgen 和 pyo3
+├── core/    yuhao-metrics-core   評分的算法，不依賴 wasm-bindgen 和 pyo3
+├── encode/  yuhao-encode         形碼取碼：單字與詞語，沒有依賴
 ├── wasm/    yuhao-metrics        wasm-bindgen 綁定 → wasm/、wasm-node/
 └── py/      yuhao-metrics-py     PyO3 綁定         → import yuhao_metrics
 ts/                               TypeScript 包裝：序列化與命名轉換
@@ -76,6 +80,27 @@ freq = dict(zip(df["char"], df["freq"]))
 ym.dynamic_selection(table, freq)["rate"]
 ym.weighted_equivalent(table, freq, equiv_table, pad_to=4)
 ym.ergo_score(table, freq, "zigen")
+```
+
+## 取碼
+
+`yuhao-encode` 把一個方案的取碼規則寫成幾個參數。例如「首、二、三、末根的大碼，再取末根小碼，
+最多四碼」：
+
+```rust
+use yuhao_encode::{encode_roots, parse_steps, RootCode, Rule};
+
+let rule = Rule::new(parse_steps("AaBaCaZaZz")?, 4)?;
+let roots = [RootCode::parse("cm"), RootCode::parse("kd")];
+assert_eq!(encode_roots(&roots, rule.view()), "ckd");
+```
+
+詞語用 `encode_word`，構詞法同樣是參數。規則也可以從 TOML 讀（`toml` feature）。完整的記法見
+[`rule.rs`](rust/encode/src/rule.rs) 與 [`word.rs`](rust/encode/src/word.rs)。Cargo 可以直接用本倉的
+標籤：
+
+```toml
+yuhao-encode = { git = "https://github.com/forfudan/yuhao-metrics", tag = "encode-v0.1.0" }
 ```
 
 ## 函數

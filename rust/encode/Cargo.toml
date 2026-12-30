@@ -1,0 +1,15 @@
+[package]
+name = "yuhao-encode"
+description = "Character and word encoding for shape-based Chinese input methods（拆分 + 字根碼 + 規則 → 編碼）"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# 從 TOML 讀規則（`Rule::from_toml`）。不開時本 crate 沒有任何依賴。
+toml = ["dep:toml", "dep:serde"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"], optional = true }
+toml = { version = "0.8", optional = true }
