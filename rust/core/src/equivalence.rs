@@ -1,21 +1,15 @@
-//! 速度當量 (speed equivalent) —— 敲完一個編碼要花多少「時間單位」。
+//! 速度當量 (speed equivalent)：敲完一個編碼要花多少「時間單位」。
 //!
 //! 當量表給出任意兩個相鄰按鍵的代價（1.0 是最快的異手交替，2.1 左右是最慢的同指
 //! 跳行）。一個編碼的當量是它相鄰碼對的均值，一個方案的當量是按字頻加權的總平均。
 //!
-//! # 收攏了哪幾份實現
+//! 加權方式有三個選項：
 //!
-//! | 原先在哪 | 聚合方式 | 未知碼對 | 補位 |
-//! |---|---|---|---|
-//! | `quant.py:get_equiv_score` | 逐字 | 計 0，仍佔分母 | 短碼補 `_` 到 `max_len` |
-//! | `quant.py:get_equiv_score_for_pop` | 逐字 | 計 0，仍佔分母 | 不補 |
-//! | `speedEquivalentService.ts:從碼表計算加權速度當量` | 逐碼對 | 跳過，不佔分母 | 不補，改爲替換選重鍵 |
-//! | `yuhao_build/metrics.py:equivalent_score` | 逐字 | 按左右手兜底（[`hand_fallback`]） | 短於四碼補一個 `_` |
-//!
-//! **這兩種聚合不是同一個數。** 逐字聚合先把一個字的碼對取均值再按字頻加權；逐碼
-//! 對聚合把全表的碼對放在一起按出現頻率取均值。碼長一律相同且字頻歸一化時二者相
-//! 等，碼長不齊時就不等——而簡碼表的碼長從來不齊。所以兩個都留着，由
-//! [`Aggregation`] 選，不預設哪個「對」。詳見 `docs/RECONCILIATION.md`。
+//! - [`Aggregation`]：逐字聚合先把一個字的碼對取均值再按字頻加權，逐碼對聚合把全表的
+//!   碼對放在一起按出現頻率取均值。碼長一律相同且字頻歸一化時二者相等，碼長不齊時
+//!   不等。
+//! - [`UnknownPair`]：當量表裏查不到的碼對怎麼算。
+//! - [`CodeNormalization`]：要不要替換選重鍵、要不要補空格鍵。
 
 use std::collections::HashMap;
 
@@ -35,14 +29,12 @@ pub type SelectionKeys = HashMap<String, String>;
 /// 當量表裏查不到的碼對怎麼算。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UnknownPair {
-    /// 計 0，但仍然佔着分母的一格 —— `quant.py` 的行爲（polars 的
-    /// `sum_horizontal` 跳過 null，除數卻是 `len_code - 1`）。
+    /// 計 0，但仍然佔分母的一格。
     #[default]
     CountAsZero,
-    /// 整個跳過，分子分母都不計 —— TS 那份的行爲。
+    /// 整個跳過，分子分母都不計。
     Skip,
-    /// 按左右手與同鍵兜底，見 [`hand_fallback`] —— 碼表生成器那一派
-    /// （`yuhao_build/metrics.py::equivalent_score`，原先五支生成器各寫一份）。
+    /// 按左右手與同鍵兜底，見 [`hand_fallback`]。
     HandFallback,
 }
 
@@ -56,10 +48,10 @@ pub const HAND_FALLBACK_OTHER: f64 = 1.5;
 const LEFT_KEYS: &str = "qwertasdfgzxcvb";
 const RIGHT_KEYS: &str = "yuiophjklnm";
 
-/// 未知碼對的兜底當量。`None` ＝ 這個碼對一格都不佔（含空格的那一族）。
+/// 未知碼對的兜底當量。含空格的碼對返回 `None`，表示一格都不佔。
 ///
-/// ⚠️ 只有**左手接右手**算 1.1，右手接左手不算 —— 這是被收攏的那份實現的行爲，
-/// 不是打字學上的對稱。判斷的次序也照它：先空格、再異手、再同鍵、最後其餘。
+/// 依次判斷：含空格、左手接右手（1.1）、同鍵（1.3）、其餘（1.5）。右手接左手歸入
+/// 「其餘」。
 pub fn hand_fallback(pair: &str) -> Option<f64> {
     let mut chars = pair.chars();
     let (first, second) = (chars.next()?, chars.next()?);
@@ -77,12 +69,12 @@ pub fn hand_fallback(pair: &str) -> Option<f64> {
 /// 聚合方式：先按字平均再加權，還是把全表碼對混在一起加權平均。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Aggregation {
-    /// 逐字：`Σ_字 字頻 × mean(該字的碼對當量)`。`quant.py` 的行爲。
+    /// 逐字：`Σ_字 字頻 × mean(該字的碼對當量)`。
     ///
     /// 字頻歸一化時這是個加權平均；不歸一化時它是個質量，數值隨總頻數縮放。
     #[default]
     PerCharacter,
-    /// 逐碼對：`Σ_碼對 當量 × 碼對頻率 ÷ Σ_碼對 碼對頻率`。TS 那份的行爲。
+    /// 逐碼對：`Σ_碼對 當量 × 碼對頻率 ÷ Σ_碼對 碼對頻率`。
     ///
     /// 天然歸一化，字頻是不是歸一化的都一樣。
     PerPair,
@@ -94,7 +86,7 @@ pub struct CodeNormalization {
     /// 把末尾的選重數字換成方案實際用的鍵。空表則不換。
     pub selection_keys: SelectionKeys,
     /// 短於此長度的編碼末尾補一個 `_`（空格鍵），表示要敲空格上屏。
-    /// `None` 則不補。`quant.py:get_equiv_score` 用 `Some(max_len)`。
+    /// `None` 則不補。
     pub pad_to: Option<usize>,
 }
 
@@ -147,8 +139,7 @@ pub fn replace_selection_key(code: &str, keys: &SelectionKeys) -> String {
 
 /// 相鄰碼對的頻率：每個字的字頻，記到它編碼裏每一對相鄰按鍵上。
 ///
-/// 要逐位元重現網站的數，用 [`ordered_pair_frequencies`]：`HashMap` 的遍歷次序每次
-/// 運行都不同，拿它求和，結果會在末幾位上飄。
+/// `HashMap` 的遍歷次序每次運行都不同，要拿來求和請用 [`ordered_pair_frequencies`]。
 pub fn pair_frequencies(
     table: &CodeTable,
     frequency: &Frequency,
@@ -163,8 +154,7 @@ pub fn pair_frequencies(
 /// 出現的次序，「陣列索引」形的碼對（`"12"`、`"22"` 這種，第十幾選的選重數字會
 /// 拼出來）按數值升序排在最前。每個碼對的頻率按碼表次序累加。
 ///
-/// 對應 `speedEquivalentService.ts:計算編碼對頻率`。[`weighted_equivalent`] 的逐碼對
-/// 聚合按這個次序求和，所以與網站逐位元一致。
+/// [`weighted_equivalent`] 的逐碼對聚合按這個次序求和。
 pub fn ordered_pair_frequencies(
     table: &CodeTable,
     frequency: &Frequency,
@@ -268,7 +258,7 @@ pub fn character_equivalents(
 /// 字頻加權速度當量。
 ///
 /// `aggregation` 決定聚合方式，`normalization` 決定編碼怎麼整理，`unknown` 決定
-/// 當量表查不到的碼對怎麼算——三個開關就是三份舊實現的全部差別。
+/// 當量表查不到的碼對怎麼算。
 pub fn weighted_equivalent(
     table: &CodeTable,
     frequency: &Frequency,
@@ -295,7 +285,7 @@ pub fn weighted_equivalent(
 
 /// 從已算好的碼對頻率求加權當量（逐碼對聚合）。
 ///
-/// 求和次序是 `HashMap` 的遍歷次序，末幾位不穩定；要與網站逐位元一致，用
+/// 求和次序是 `HashMap` 的遍歷次序，末幾位不穩定；要穩定的結果請用
 /// [`equivalent_from_ordered_pairs`]。
 pub fn equivalent_from_pairs(
     pairs: &HashMap<String, f64>,
@@ -356,15 +346,10 @@ pub struct EquivBucket {
 
 /// 把碼對按當量值分檔（默認 1.0–2.1，每 0.1 一檔），按當量降序返回。
 ///
-/// 超出範圍的當量值夾到兩端——這是 TS 那份的行爲，保留：當量表本來就只在這個區間
-/// 裏取值，越界說明表壞了，而夾住比靜靜丟掉更容易在圖上看出來。
+/// 超出範圍的當量值夾到兩端。與 [`weighted_equivalent`] 有兩處不同：
 ///
-/// ⚠️ 兩處與 [`weighted_equivalent`] 不同，畫圖之前要知道：
-///
-/// - **查不到的碼對一律跳過**，沒有 [`UnknownPair`] 這個開關。所以按
-///   [`UnknownPair::HandFallback`] 算分時，圖上會缺掉那些兜底的碼對。
-/// - `frequency_ratio` 的分母是**全部**碼對的頻率和（含被跳過的），所以各檔之和
-///   可以不到 1。
+/// - 查不到的碼對一律跳過，不受 [`UnknownPair`] 影響。
+/// - `frequency_ratio` 的分母是全部碼對的頻率和，含被跳過的，所以各檔之和可以不到 1。
 ///
 /// 按碼對的字典序求和，所以結果不隨 `HashMap` 的遍歷次序飄；要照別的次序求和，用
 /// [`equivalent_distribution_from_ordered_pairs`]。
@@ -380,16 +365,14 @@ pub fn equivalent_distribution(
 }
 
 /// 同 [`equivalent_distribution`]，按給定次序求和（[`ordered_pair_frequencies`] 的
-/// 輸出）。對應 `speedEquivalentService.ts:計算速度當量分佈`。
+/// 輸出）。
 pub fn equivalent_distribution_from_ordered_pairs(
     pairs: &[(String, f64)],
     equiv: &EquivTable,
     range: (f64, f64),
     step: f64,
 ) -> Vec<EquivBucket> {
-    // ⚠️ 傳反了也不許 panic：`f64::clamp` 在 `low > high` 時直接炸，而在 wasm 裏
-    // 一次 panic 就把整個模塊實例弄廢，後面每一次調用都跟着失敗。公開函數不能有
-    // 這種雷，所以這裏先排好序。
+    // `f64::clamp` 在 `low > high` 時會 panic，所以先排好序。
     let (low, high) = if range.0 <= range.1 {
         range
     } else {
@@ -432,13 +415,12 @@ pub fn equivalent_distribution_from_ordered_pairs(
 
 /// 只留某一級簡碼的碼表：簡碼夠短、且以空格或上屏鍵結尾的字用簡碼，其餘用全碼。
 ///
-/// 對應 `speedEquivalentService.ts` 的 `生成一級簡碼加選重鍵表`（`max_len = 2`）與
-/// `生成二級簡碼加選重鍵表`（`max_len = 3`），兩支只差這一個數。兩張輸入表都該是
-/// 帶選重鍵的（[`DerivedTables`] 的 `short_with_selection` / `full_with_selection`），
-/// 所以「長度 ≤ 2」數的是含上屏鍵的擊鍵數：`a_` 是一級簡碼，`ab_` 不是。
+/// 兩張輸入表都該帶選重鍵（[`DerivedTables`] 的 `short_with_selection` /
+/// `full_with_selection`），所以 `max_len` 數的是含上屏鍵的擊鍵數：一級簡碼傳 2
+/// （`a_`），二級簡碼傳 3（`ab_`）。
 ///
-/// 次序照簡碼表；判定用 JS 的長度與末碼元。上屏鍵恆含 `_`，`commit_keys` 是額外的
-/// （網站 CLI 傳空表）。全碼表裏沒有的字被丟掉。
+/// 次序照簡碼表；長度與末字符按 UTF-16 碼元判定。上屏鍵恆含 `_`，`commit_keys` 是額外
+/// 的。全碼表裏沒有的字被丟掉。
 ///
 /// [`DerivedTables`]: crate::table_text::DerivedTables
 pub fn short_table_up_to(
@@ -487,7 +469,7 @@ mod tests {
     #[test]
     fn selection_digits_are_replaced_only_as_a_whole_run() {
         assert_eq!(replace_selection_key("abc2", &keys()), "abc;");
-        // 「第 12 選」表裏沒有，整串保持原樣——不能拆成 1 + ";"。
+        // 「第 12 選」表裏沒有，整串保持原樣，不能拆成 1 + ";"。
         assert_eq!(replace_selection_key("abc12", &keys()), "abc12");
         assert_eq!(replace_selection_key("abcd", &keys()), "abcd");
     }
@@ -512,7 +494,7 @@ mod tests {
 
     #[test]
     fn hand_fallback_is_asymmetric_and_skips_spaces() {
-        // 左手接右手 1.1，反過來不是——被收攏的那份實現只認一個方向。
+        // 左手接右手是 1.1，反過來歸入「其餘」。
         assert_eq!(hand_fallback("dj"), Some(HAND_FALLBACK_CROSS));
         assert_eq!(hand_fallback("jd"), Some(HAND_FALLBACK_OTHER));
         assert_eq!(hand_fallback("dd"), Some(HAND_FALLBACK_SAME_KEY));
@@ -529,7 +511,7 @@ mod tests {
     #[test]
     fn hand_fallback_skips_space_pairs_in_the_denominator_too() {
         let t = equiv();
-        // "df z"：df(1.0) 已知，"f " 與 " z" 都含空格——分母只有 df 與 fz 兩格。
+        // "df z"：df(1.0) 已知，"f " 與 " z" 都含空格，分母只有 df 與 fz 兩格。
         let score = code_equivalent("df z", &t, UnknownPair::HandFallback);
         assert!((score - 1.0).abs() < 1e-12);
         // 全部碼對都含空格時一格都不剩，回 0.0（而不是除零）。

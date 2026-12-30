@@ -14,7 +14,7 @@ describe('normalizeFrequency', () => {
     expect(sum).toBeCloseTo(1)
   })
 
-  it('空表不炸', () => {
+  it('空表返回空表', () => {
     const normalized = normalizeFrequency({})
     expect(normalized).toEqual({})
   })

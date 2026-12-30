@@ -105,7 +105,7 @@ describe('速度當量', () => {
     expect(await calculateCodeEquivalent('dfz', 當量表, 'hand')).toBeCloseTo(1.25)
   })
 
-  it('認不出來的 unknown 當場報錯，不默默回退', async () => {
+  it('認不出來的 unknown 報錯', async () => {
     await expect(
       calculateCodeEquivalent('dfg', 當量表, 'bogus' as never)
     ).rejects.toThrow()

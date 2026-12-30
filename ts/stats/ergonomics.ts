@@ -1,5 +1,5 @@
 /**
- * 人機工程 —— 按鍵分佈、鍵位分數、單手率。
+ * 人機工程：按鍵分佈、鍵位分數、單手率。
  */
 
 import type { CharFrequency, CodeTable, SelectionKeys } from '../types/code-table.js'
@@ -8,15 +8,15 @@ import { getWasmModule, serializeCodeTable } from '../wasm.js'
 /**
  * 鍵位分數的參數集。
  *
- * - `zigen`：字根碼位用（`quant.py:get_ergo_score`）。
- * - `shortCode`：簡碼用（`quant.py:get_ergo_score_for_pop`）。
+ * - `zigen`：字根碼位用。
+ * - `shortCode`：簡碼用。
  */
 export type ErgoProfile = 'zigen' | 'shortCode'
 
 /**
  * 按鍵計數（熱力圖）：每個按鍵被敲到的字頻加權次數。
  *
- * 數的是**全部編碼**，不只首選。`_` 記作 `space`，大寫按小寫算。
+ * 數的是全部編碼，不只首選。`_` 記作 `space`，大寫按小寫算。
  */
 export async function calculateKeyCounts(
   codeTable: CodeTable,
@@ -54,7 +54,7 @@ export async function calculateErgoScore(
 /**
  * 單手率：編碼的所有按鍵落在同一隻手上的字符佔多少字頻。
  *
- * 返回的是**頻率質量**——字頻歸一化時它就是比例，不歸一化時隨總頻數縮放。
+ * 返回的是頻率質量：字頻歸一化時它就是比例，不歸一化時隨總頻數縮放。
  */
 export async function calculateSingleHandMass(
   codeTable: CodeTable,

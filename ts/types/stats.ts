@@ -2,7 +2,7 @@
 export interface StaticDuplicates {
   /** 參與統計的字符數（落在字符集內、且有編碼的）。 */
   totalChars: number
-  /** 重碼字數：處在重碼組裏的**字符**個數，不是組數。 */
+  /** 重碼字數：處在重碼組裏的字符個數，不是組數。 */
   duplicateCount: number
   /** 重碼組數：有多少個編碼上掛了不止一個字。 */
   duplicateGroups: number
@@ -17,8 +17,7 @@ export interface StaticDuplicates {
 /**
  * 動態選重的結果。
  *
- * 分子分母都給出來，是因爲此前 Python 那份返回 `duplicateMass`、TS 那份返回
- * `rate`，而兩者的差別無法從數值上看出來。
+ * 字頻歸一化時 `duplicateMass` 與 `rate` 相等，傳絕對頻數時不等。
  */
 export interface DynamicSelection {
   /** 需要按鍵選重的那些字符的字頻之和。 */

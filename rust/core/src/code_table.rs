@@ -1,4 +1,4 @@
-//! 碼表 (code table) 與字頻 (character frequency) —— 全部指標的兩個輸入。
+//! 碼表 (code table) 與字頻 (character frequency)：全部指標的兩個輸入。
 
 use std::collections::HashMap;
 
@@ -11,9 +11,8 @@ pub struct Entry {
 
 /// 碼表。
 ///
-/// **順序是有意義的，所以這裏不是 `HashMap`。** 動態選重率有兩種算法：一種按字頻
-/// 重排候選，一種照碼表原有的候選次序算 ([`CandidateOrder::AsListed`])。後者只要
-/// 換成哈希表就再也算不對，而且錯得無聲無息——數值仍然合理，只是每次運行都不同。
+/// 保留插入次序。[`CandidateOrder::AsListed`] 按碼表列出的次序定首選，次序一丟，
+/// 動態選重率就算錯，而且數值看起來仍然合理。
 ///
 /// [`CandidateOrder::AsListed`]: crate::duplicate::CandidateOrder::AsListed
 #[derive(Debug, Clone, Default)]
@@ -55,7 +54,7 @@ impl CodeTable {
         self.index.get(character).map(|&i| &self.entries[i])
     }
 
-    /// 首選編碼——除按鍵計數 (它要數全部編碼) 外，每一項指標用的都是它。
+    /// 首選編碼。除按鍵計數外，各項指標都只用它。
     pub fn primary_code(&self, character: &str) -> Option<&str> {
         self.get(character)
             .and_then(|e| e.codes.first())
@@ -85,13 +84,13 @@ impl<'a> IntoIterator for &'a CodeTable {
     }
 }
 
-/// 字頻。絕對頻數還是歸一化頻率都可以——凡返回「率」的函數都自己除以總和；凡返回
-/// 「頻率質量」的函數原樣加總，各函數文檔裏寫明是哪一種。
+/// 字頻。絕對頻數或歸一化頻率都可以：返回「率」的函數自己除以總和，返回「頻率質量」
+/// 的函數原樣加總，見各函數的文檔。
 pub type Frequency = HashMap<String, f64>;
 
 /// 取字頻，缺字記 0。
 ///
-/// 查不到或是 NaN 都當 0，同 TS 的 `字頻[字] || 0`（總和為 0 的字頻表歸一化會出 NaN）。
+/// 查不到或是 NaN 都當 0。總和為 0 的字頻表歸一化後是 NaN。
 pub(crate) fn freq_of(frequency: &Frequency, character: &str) -> f64 {
     match frequency.get(character) {
         Some(f) if !f.is_nan() => *f,

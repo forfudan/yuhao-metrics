@@ -11,7 +11,7 @@ import { calculateDynamicSelection, calculateStaticDuplicates } from '../ts/stat
 import { filterByCharset } from '../ts/charset'
 import { loadCharsetData, loadCharFrequencies, parseCSV } from '../ts/data/loaders'
 
-/** 字根 → 字根編碼。本測試自己造碼表用，不是本庫的類型（本庫不知道什麼是字根）。 */
+/** 字根 → 字根編碼。本測試自己造碼表用。 */
 type Zigen = { zigen: string; code: string; notes: string }
 
 let zigenMap: Map<string, Zigen>
@@ -196,8 +196,6 @@ describe('Yu Repository Real Data Integration Test', () => {
       { corpus: 'unified', freq: unified }
     ]
 
-    // 這裏原先是 `tests.forEach(async …)`：回調返回的 Promise 沒人等，於是裏面的
-    // 斷言失敗也不會讓測試變紅。改成 for…of。
     for (const { corpus, freq } of tests) {
       const { rate } = await calculateDynamicSelection(codeTable, freq)
       const actualInWanfenbi = rate * 10000

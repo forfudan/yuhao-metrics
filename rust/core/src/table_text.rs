@@ -1,26 +1,17 @@
-//! 碼表文本 (code-table text) —— 從使用者的碼表文件到四張派生碼表。
+//! 碼表文本 (code-table text)：從使用者的碼表文件到四張派生碼表。
 //!
-//! 搬自網站的 `codeTableService.ts`：`解析原始碼表文本` 是 [`parse_code_table`]，
-//! `處理原始碼表` 是 [`derive_tables`]，`讀取碼表文本`（`scripts/recompute-schemes.mts`）
-//! 是 [`decode_table_bytes`]。目標是與網站**逐條同序**：四張表的字序、每個字的編碼、
-//! 補上去的 `_` 與選重數字，全都一樣。
+//! [`decode_table_bytes`] 把位元組解成文本，[`parse_code_table`] 解析出原始碼表，
+//! [`derive_tables`] 生成四張派生表。幾處約定：
 //!
-//! # 與網站一致的幾處細節
-//!
-//! - 長度與末字符是 JS 的定義（UTF-16 碼元），空白是 ECMAScript 的空白，見 `js.rs`。
+//! - 長度與末字符按 UTF-16 碼元，空白按 ECMAScript 的定義，見 `js.rs`。
 //! - 只收單個碼位、且落在 CJK 基本區到擴展 J 區（[`CJK_BLOCKS`]）的字符；詞語、
 //!   符號、私用區的字一律跳過。
-//! - 「第幾選」按**編碼**數：同一個編碼下第幾個出現的不同字符。同一行重複出現
-//!   不佔新位次。
-//! - 派生表裏，一個字遇到更長（全碼表）或更短（簡碼表）的編碼時，**先刪再插**——
-//!   它在表裏的位置移到末尾。這是 JS `Map` 的 `delete` + `set` 的行為，也是四張表
-//!   次序的一部分。
+//! - 「第幾選」按編碼數：同一個編碼下第幾個出現的不同字符。同一行重複出現不佔新位次。
+//! - 派生表裏，一個字遇到更長（全碼表）或更短（簡碼表）的編碼時，它在表裏的位置移到
+//!   末尾。
 //!
-//! # 文件格式
-//!
-//! `.txt`、`.csv`、`.tsv`、`.yaml`、`.yml` 走的是同一支解析，網站沒有按擴展名分
-//! 支。Rime 的 `.dict.yaml` 能解析，是因為檔頭那些行要麼只有一欄、要麼第一欄不是
-//! 單個漢字，自然被跳過。
+//! 解析不看擴展名。Rime 的 `.dict.yaml` 也能解析：檔頭的行要麼只有一欄，要麼第一欄
+//! 不是單個漢字，都會被跳過。
 //!
 //! [`CJK_BLOCKS`]: crate::charset::CJK_BLOCKS
 
@@ -31,7 +22,7 @@ use crate::charset::is_in_charset;
 use crate::code_table::CodeTable;
 use crate::js;
 
-/// 網站 CLI 收的碼表文件擴展名（小寫，不帶點）。解析不因擴展名而異。
+/// 支持的碼表文件擴展名（小寫，不帶點）。解析不因擴展名而異。
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["txt", "csv", "tsv", "yaml", "yml"];
 
 /// 欄與欄之間的分隔符（方案配置的 `碼表元數據.分隔符`）。
@@ -48,11 +39,7 @@ pub enum Separator {
 }
 
 impl Separator {
-    /// 由方案配置裏的名字取分隔符。認不得的名字照網站的 `switch` 落到 `default`，
-    /// 即 [`Separator::Space`]。
-    ///
-    /// ⚠️ 名字**缺省**時兩條路不一樣：CLI（`scheme-loader.ts:getCodeTableMeta`）補
-    /// `製表符`，重算存檔的 `recompute-schemes.mts` 補 `空格`。缺省值由調用方決定。
+    /// 由方案配置裏的名字取分隔符，認不得的名字當作 [`Separator::Space`]。
     pub fn from_ts_name(name: &str) -> Self {
         match name {
             "製表符" => Self::Tab,
@@ -71,9 +58,7 @@ pub enum FirstColumn {
 }
 
 impl FirstColumn {
-    /// `字符` 是 [`FirstColumn::Character`]，其餘任何名字都是 [`FirstColumn::Code`]
-    /// ——網站寫的是 `if (第一列類型 === '字符') … else …`。缺省值由調用方決定
-    /// （CLI 與重算腳本都補 `字符`）。
+    /// `字符` 是 [`FirstColumn::Character`]，其餘任何名字都是 [`FirstColumn::Code`]。
     pub fn from_ts_name(name: &str) -> Self {
         if name == "字符" {
             Self::Character
@@ -99,7 +84,7 @@ pub struct RawEntry {
     pub position: usize,
 }
 
-/// 原始碼表：保留下來的行，按文件次序（網站的 `原始碼表型别`，行號即下標）。
+/// 原始碼表：保留下來的行，按文件次序。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RawTable {
     pub entries: Vec<RawEntry>,
@@ -124,14 +109,11 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// 把碼表文件的位元組解成文本（`recompute-schemes.mts:讀取碼表文本`）。
+/// 把碼表文件的位元組解成文本。
 ///
-/// `FF FE` 開頭按 UTF-16LE、`FE FF` 開頭按 UTF-16BE 解（倉庫裏的 `zhedou.txt` 就是
-/// UTF-16LE），其餘按 UTF-8 解並去掉一個開頭的 BOM。壞位元組換成 U+FFFD；UTF-16
+/// `FF FE` 開頭按 UTF-16LE、`FE FF` 開頭按 UTF-16BE 解，
+/// 其餘按 UTF-8 解並去掉一個開頭的 BOM。壞位元組換成 U+FFFD；UTF-16
 /// 末尾落單的一個位元組丟掉。
-///
-/// CLI（`pnpm cli`）只按 UTF-8 讀、不去 BOM，但 BOM 在第一行開頭，會被逐行的
-/// `trim()` 去掉，所以 UTF-8 文件兩條路結果相同；UTF-16 文件 CLI 讀不了。
 pub fn decode_table_bytes(bytes: &[u8]) -> String {
     let utf16 = |body: &[u8], little_endian: bool| {
         let units: Vec<u16> = body
@@ -161,14 +143,13 @@ pub fn decode_table_bytes(bytes: &[u8]) -> String {
     }
 }
 
-/// 解析碼表文本（`codeTableService.ts:解析原始碼表文本`）。
+/// 解析碼表文本。
 ///
 /// 逐行：按 `\n` 切行，`trim()`，跳過空行與 `#`、`//` 開頭的行；按分隔符切欄，
 /// 不足兩欄的跳過；取前兩欄為字符與編碼（次序看 `first_column`），任一為空就跳過；
 /// 字符必須是單個碼位且在 CJK 基本區到擴展 J 區之內。第三欄起（字頻、權重）不讀。
 ///
-/// 一行都沒留下時返回 [`ParseError::NoEntries`]——CLI 在這裏報錯退出，重算腳本跳過
-/// 這個方案。
+/// 一行都沒留下時返回 [`ParseError::NoEntries`]。
 pub fn parse_code_table(text: &str, options: &ParseOptions) -> Result<RawTable, ParseError> {
     let mut kept: Vec<(String, String)> = Vec::new();
 
@@ -236,7 +217,7 @@ fn is_single_cjk(character: &str) -> bool {
 /// [`derive_tables`] 的選項（`碼表處理選項介面`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeriveOptions {
-    /// 方案的最大碼長。0 照網站的 `最大碼長 || 4` 當 4。
+    /// 方案的最大碼長。0 當作 4。
     pub max_code_length: usize,
     /// 編碼終止指示符（如 `a o e i u _`）。空表示方案沒有終止指示符。
     pub terminators: Vec<String>,
@@ -255,13 +236,12 @@ pub struct DerivedTables {
     pub short_with_selection: CodeTable,
 }
 
-/// 由原始碼表生成四張派生表（`codeTableService.ts:處理原始碼表`）。
+/// 由原始碼表生成四張派生表。
 ///
-/// 每張表的次序是 JS `Map` 的插入次序：字第一次出現時插入；之後遇到更長（全碼
-/// 兩張）或更短（簡碼兩張）的編碼時先刪再插，位置移到末尾。
+/// 字第一次出現時插入；之後遇到更長（全碼兩張）或更短（簡碼兩張）的編碼時換掉，位置
+/// 移到末尾。
 ///
-/// 方案配置裏的 `選重鍵表`、`選重編碼化`、`出簡不出全` 都不影響這一步——網站在
-/// 這裏只讀最大碼長與終止指示符。`選重鍵表` 到算當量與鍵位熱力時纔用。
+/// 選重鍵表不影響這一步，到算當量與鍵位熱力時纔用。
 pub fn derive_tables(raw: &RawTable, options: &DeriveOptions) -> DerivedTables {
     let max_len = if options.max_code_length == 0 {
         4
@@ -313,7 +293,7 @@ pub fn derive_tables(raw: &RawTable, options: &DeriveOptions) -> DerivedTables {
     }
 }
 
-/// 給一個編碼補上實際要敲的上屏鍵（`codeTableService.ts:生成帶選重鍵的編碼`）。
+/// 給一個編碼補上實際要敲的上屏鍵。
 ///
 /// - 第 n 選（n > 1）：末尾補數字 n。
 /// - 首選，且短於最大碼長：

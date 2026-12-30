@@ -1,4 +1,4 @@
-// 公開 API。計算一律在 Rust 裏，這裏導出的都是它的包裝。
+// 公開 API。計算都在 Rust 裏，這裏只是包裝。
 export * from './types/index.js'
 export * from './stats/index.js'
 export * from './charset/index.js'

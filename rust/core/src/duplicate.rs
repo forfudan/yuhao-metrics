@@ -1,25 +1,6 @@
-//! 重碼 (duplicate codes) —— 靜態重碼與動態選重率。
+//! 重碼 (duplicate codes)：靜態重碼、動態選重率與候選個數。
 //!
-//! # 收攏了哪幾份實現
-//!
-//! | 指標 | 原先在哪 |
-//! |---|---|
-//! | 靜態重碼 | `quant.py:get_static_dup_rate` · 網站的 `duplicateAnalysisService.ts` |
-//! | 動態選重 | `quant.py:get_dynamic_dup_rate` · 網站的 `duplicateAnalysisService.ts` |
-//!
-//! ⚠️ **詞語動態重碼還沒收**：舊實現裏有（`quant.py:get_dynamic_word_dup_rate`），
-//! 本模塊**沒有**對應函數，別來這裏找。
-//!
-//! 這幾份不是同一個函數的幾個抄本，它們算出來的數不一樣。處理的辦法是：**差異
-//! 全部變成參數或者變成返回結構的一個字段，一個都不丟**，不預設哪一份「對」。
-//!
-//! - `quant.py` 的動態重碼返回的是**未歸一化的頻率質量**（分子），
-//!   TS 那份返回的是**比率**（分子 ÷ 全表字頻和）。所以
-//!   [`dynamic_selection`] 兩個都返回 —— 見 [`DynamicSelection`]。
-//! - TS 那份有 `是否按字頻排序`：`false` 時照碼表列出的候選次序算首選。
-//!   這是 [`CandidateOrder`]。
-//! - `quant.py` 的靜態重碼有 `charset` 開關，TS 那份也有；統一成
-//!   [`static_duplicates`] 的 `charset: Option<&HashSet<String>>`。
+//! 只算單字，不算詞語。
 
 use std::collections::{HashMap, HashSet};
 
@@ -32,29 +13,25 @@ use crate::code_table::{freq_of, CodeTable, Frequency};
 pub enum CandidateOrder {
     /// 按字頻降序重排，最高頻的那個是首選。
     ///
-    /// 這是 `quant.py` 和舊 Rust 版唯一支持的算法，也是評估「這個方案理論上能有
-    /// 多好」時該用的：它假設碼表按字頻排過序。
+    /// 適合評估方案理論上能有多好：它假設碼表已按字頻排過序。
     #[default]
     ByFrequency,
     /// 照碼表列出的次序，先出現的是首選。
     ///
-    /// 評估「這個方案**現在**發出去是什麼樣」時該用的：真實的 Rime 碼表候選次序
-    /// 未必等於字頻次序。TS 那份的 `是否按字頻排序 = false`。
+    /// 適合評估碼表現在的樣子：實際碼表的候選次序未必等於字頻次序。
     AsListed,
 }
 
 /// 動態選重的結果。
 ///
-/// 分子和分母都給出來，是因爲兩份舊實現各只返回其中一個，而它們的差別無法從數值
-/// 上看出來——`quant.py` 傳歸一化字頻時 `mass` 恰好等於 `rate`，傳絕對頻數時就
-/// 相差一個總頻數的倍數。合成一個函數而只留一個返回值，等於在這裏挑一邊。
+/// 字頻歸一化時 `duplicate_mass` 與 `rate` 相等，傳絕對頻數時兩者差一個總頻數的倍數。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DynamicSelection {
-    /// 分子：需要按鍵選重的那些字符的字頻之和。`quant.py` 返回的就是這個。
+    /// 分子：需要按鍵選重的那些字符的字頻之和。
     pub duplicate_mass: f64,
     /// 分母：碼表內全部字符的字頻之和。
     pub total_mass: f64,
-    /// `duplicate_mass / total_mass`，總和爲 0 時記 0。TS 那份返回的是這個。
+    /// `duplicate_mass / total_mass`，總和爲 0 時記 0。
     pub rate: f64,
 }
 
@@ -81,7 +58,7 @@ pub fn dynamic_selection(
     frequency: &Frequency,
     order: CandidateOrder,
 ) -> DynamicSelection {
-    // 按首選編碼分組，組內保持碼表順序——`AsListed` 依賴它。
+    // 按首選編碼分組，組內保持碼表順序，`AsListed` 依賴它。
     let mut groups: Vec<Vec<f64>> = Vec::new();
     let mut position: HashMap<&str, usize> = HashMap::new();
     let mut total_mass = 0.0;
@@ -108,10 +85,8 @@ pub fn dynamic_selection(
             continue;
         }
         if order == CandidateOrder::ByFrequency {
-            // 穩定排序、按排好的次序求和，與 TS 那份（`charFreqs.sort((a, b) => b.freq
-            // - a.freq)` 之後 `reduce`）逐位元一致；換個次序加，結果可差幾個 ULP，而
-            // 組內和減首選是相近的兩數相減，相對誤差會放大。字頻經 `freq_of` 不會是
-            // NaN，`total_cmp` 是全序，排序不會因比較不自洽而 panic。
+            // 按排好的次序求和：組內和減首選是相近的兩數相減，換個加法次序，結果可差幾個
+            // ULP。
             freqs.sort_by(|a, b| b.total_cmp(a));
         }
         let first = freqs[0];
@@ -122,15 +97,13 @@ pub fn dynamic_selection(
     DynamicSelection::new(duplicate_mass, total_mass)
 }
 
-/// 從**已帶選重鍵**的碼表算動態選重率。
+/// 從已帶選重鍵的碼表算動態選重率。
 ///
 /// 適用於 `fullWithSelection` / `shortWithSelection` 這類碼表：第 n 選的編碼末尾
 /// 已經補了數字 n，所以不必再分組，末位是數字就是要選重。
 ///
-/// 對應 `duplicateAnalysisService.ts:計算原始碼表的動態選重率`。它和
-/// [`dynamic_selection`] 不是同一個算法的兩種寫法：這一個信任碼表裏已有的候選
-/// 次序，[`CandidateOrder::AsListed`] 則是自己重新分組得出同一結論。兩者在碼表
-/// 自洽時應當相等，不等就說明選重鍵標錯了——那是有用的信息，不是重複。
+/// 它信任碼表裏已有的候選次序，[`CandidateOrder::AsListed`] 則重新分組。碼表自洽時
+/// 兩者相等，不等就說明選重鍵標錯了。
 pub fn dynamic_selection_from_selection_keys(
     table: &CodeTable,
     frequency: &Frequency,
@@ -159,8 +132,7 @@ pub struct StaticDuplicates {
     pub total_chars: usize,
     /// 重碼字數：所有處在重碼組裏的字符的個數。
     ///
-    /// 注意這數的是**字符**不是**組**：「的」「得」同碼算 2 不算 1。三份舊實現
-    /// 在這一點上是一致的（RECONCILIATION #7），組數另見 `duplicate_groups`。
+    /// 數的是字符不是組：「的」「得」同碼算 2 不算 1。組數見 `duplicate_groups`。
     pub duplicate_count: usize,
     /// 重碼組數：有多少個編碼上掛了不止一個字。
     pub duplicate_groups: usize,
@@ -174,9 +146,8 @@ pub struct StaticDuplicates {
 
 /// 靜態重碼：不看字頻，只看有多少個字符跟別人撞了編碼。
 ///
-/// `charset` 爲 `None` 時統計全表；給定時只統計落在該字符集裏的字符，**並且重碼
-/// 判定也只在該字符集內進行**——集外的字跟集內的字同碼不算重碼。這一點是三份舊
-/// 實現一致的，也是唯一講得通的：GB2312 的重碼率不該被生僻字影響。
+/// `charset` 爲 `None` 時統計全表；給定時只統計落在該字符集裏的字符，重碼判定也只在
+/// 該字符集內進行，集外的字跟集內的字同碼不算重碼。
 pub fn static_duplicates(table: &CodeTable, charset: Option<&HashSet<String>>) -> StaticDuplicates {
     let in_charset = |c: &str| charset.is_none_or(|set| set.contains(c));
 
@@ -238,10 +209,8 @@ pub struct MaximumCandidates {
 
 /// 最大候選個數：字集內，同一個首選編碼最多掛幾個字，以及是哪幾個編碼。
 ///
-/// 對應 `maximum-candidates.ts:analyzeMaximumCandidates`（網站的
-/// `maximumCandidatesService.ts:getMaximumCandidates` 同義）。網站傳的是**全碼表**。
-/// 按碼表次序遍歷落在字集裏的字（`in_charset`），按首選編碼分組；`codes` 的次序就是
-/// 分組第一次出現的次序，即 JS `Map` 的插入次序。字集內沒有字時 `codes` 為空。
+/// 按碼表次序遍歷落在字集裏的字（`in_charset`），按首選編碼分組；`codes` 按分組第一次
+/// 出現的次序排列。字集內沒有字時 `codes` 為空。
 pub fn maximum_candidates(
     table: &CodeTable,
     in_charset: impl Fn(&str) -> bool,
@@ -277,7 +246,7 @@ pub fn maximum_candidates(
     }
 }
 
-/// 非首選重碼字的明細——UI 要拿它列表，優化時要拿它找該調哪個字。
+/// 非首選重碼字的明細。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NonFirstDuplicate {
     pub character: String,
@@ -368,7 +337,7 @@ mod tests {
 
     #[test]
     fn absolute_counts_and_shares_give_the_same_rate_but_not_the_same_mass() {
-        // 這一條就是 quant.py 和 TS 兩份實現差在哪裏：mass 差 10000 倍，rate 相同。
+        // 絕對頻數與歸一化頻率：mass 差 10000 倍，rate 相同。
         let t = table(&[("的", "de"), ("得", "de"), ("了", "le")]);
         let counts = freqs(&[("的", 500.0), ("得", 200.0), ("了", 300.0)]);
         let shares = freqs(&[("的", 0.05), ("得", 0.02), ("了", 0.03)]);
@@ -476,7 +445,7 @@ mod tests {
         assert!(none.codes.is_empty());
     }
 
-    /// 總和為 0 的字頻表歸一化出 NaN：當 0，同 TS 的 `|| 0`，不 panic、不出 NaN。
+    /// 總和為 0 的字頻表歸一化出 NaN：當 0，不 panic，也不出 NaN。
     #[test]
     fn nan_frequencies_count_as_zero() {
         let table = CodeTable::from_pairs([("甲", "a"), ("乙", "a"), ("丙", "a")]);

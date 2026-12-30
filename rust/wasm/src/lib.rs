@@ -1,7 +1,4 @@
-//! wasm 綁定 —— 只做 JSON 進出，算法在 `yuhao_metrics_core`。
-//!
-//! 每個導出函數都是「解析 → 調 core → 序列化」三行。看見這裏出現 `if` 或者算術，
-//! 就是有東西寫錯了地方。
+//! wasm 綁定。每個導出函數解析 JSON、調用 `yuhao_metrics_core`、再序列化結果。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -23,10 +20,8 @@ fn parse<T: for<'de> Deserialize<'de>>(what: &str, json: &str) -> Result<T, JsVa
 
 /// 序列化到 JS。
 ///
-/// `serialize_maps_as_objects(true)` 是必須的：serde_wasm_bindgen 默認把
-/// `HashMap` 出成 JS 的 `Map`，於是 `counts.a` 是 `undefined` 而不是報錯——一個
-/// 只在讀取時才發作、且悄無聲息的錯。這裏的 map 全是「字符串鍵 → 數」，出成普通
-/// 對象才對得上 TS 那邊的 `Record<string, number>`。
+/// serde_wasm_bindgen 默認把 `HashMap` 出成 JS 的 `Map`。`serialize_maps_as_objects(true)`
+/// 讓它出成普通對象，對應 TS 的 `Record<string, number>`。
 fn emit<T: serde::Serialize>(value: &T) -> Result<JsValue, JsValue> {
     let serializer = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
     value
@@ -42,8 +37,8 @@ enum CodesJson {
     One(String),
 }
 
-/// **JSON 對象的鍵是無序的**，而動態選重率的 `as_listed` 算法依賴碼表順序。所以
-/// 需要保序時傳數組形態 `[["的", ["dwke"]], …]`，傳對象則只能用 `by_frequency`。
+/// 對象形態不保序，只能用於 `by_frequency`。`as_listed` 依賴碼表次序，要傳數組形態
+/// `[["的", ["dwke"]], …]`。
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum TableJson {
@@ -191,10 +186,7 @@ fn normalization(
 }
 
 /// 當量表查不到的碼對怎麼算：`"zero"` 計 0 仍佔分母、`"skip"` 整個跳過、
-/// `"hand"` 按左右手兜底。三個名字與 PyO3 綁定那一側完全相同。
-///
-/// 從前這裏是個 `bool`，於是 `HandFallback` 這一檔在 JS 這一側根本到不了——而
-/// core 的文檔把「三份舊實現的差別全變成顯式參數」當作本庫存在的理由。
+/// `"hand"` 按左右手兜底。三個名字與 PyO3 綁定相同。
 fn unknown_pair(unknown: Option<String>) -> Result<core::equivalence::UnknownPair, JsValue> {
     match unknown.as_deref().unwrap_or("zero") {
         "zero" => Ok(core::equivalence::UnknownPair::CountAsZero),
@@ -222,7 +214,7 @@ pub fn pair_frequencies(
     ))
 }
 
-/// 字頻加權速度當量。`per_pair` 選聚合方式，兩者不是同一個數——見 core 的文檔。
+/// 字頻加權速度當量。`per_pair` 選聚合方式，見 core 的 `Aggregation`。
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn weighted_equivalent(
@@ -494,7 +486,7 @@ pub fn short_code_efficiency(
     ))
 }
 
-/// 簡碼效率，與方案存檔逐位元一致的那一支。兩張表都該帶選重鍵。
+/// 按收益排名的簡碼效率。兩張表都該帶選重鍵。
 #[wasm_bindgen]
 pub fn short_code_efficiency_by_rank(
     frequency_json: &str,
@@ -581,7 +573,7 @@ pub fn derive_tables(
 
 // ── 字集 ─────────────────────────────────────────────────────────────────────
 
-/// CJK 區塊定義。TS 那邊不再自帶 JSON，就是爲了只有這一份（RECONCILIATION #4）。
+/// CJK 區塊定義。
 #[wasm_bindgen]
 pub fn cjk_blocks() -> Result<JsValue, JsValue> {
     emit(&core::charset::CJK_BLOCKS)

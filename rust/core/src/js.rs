@@ -1,8 +1,6 @@
-//! 照 JS 字串語義的幾個小工具。
+//! 照 JS 字串語義的幾個小工具。長度、末字符、空白，JS 的定義與 Rust 的不同：
 //!
-//! 網站那份實現的長度、末字符、空白都是 JS 的定義，與 Rust 的不同：
-//!
-//! - `String.prototype.length` 數的是 UTF-16 碼元，不是碼位——擴展 B 區的一個字長 2。
+//! - `String.prototype.length` 數的是 UTF-16 碼元，不是碼位。擴展 B 區的一個字長 2。
 //! - `s.slice(-1)` 與 `s[s.length - 1]` 取的是最後一個碼元；末字符在輔助平面時那是
 //!   半個代理對，它不等於任何正常的字串。
 //! - `trim()` 與正則的 `\s` 認的空白是 ECMAScript 的 WhiteSpace 加 LineTerminator：

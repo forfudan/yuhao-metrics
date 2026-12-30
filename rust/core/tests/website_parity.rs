@@ -1,16 +1,13 @@
-//! 拿一份真碼表（五筆 86）走一遍網站的六項測評，釘住網站 CLI 算出的數。
+//! 用五筆 86 的碼表算六項測評，與 yuhao-assess 命令行的輸出逐位元比對。
 //!
-//! 期望值取自 `yuhao-assess` 的 `pnpm cli wubi-86.txt --format json`（分隔符 `空格`、
-//! 第一列 `字符`、最大碼長 4、無終止指示符、選重鍵表 `{2: ';', 3: "'"}`），浮點數
-//! 逐位元相等。要的兩份數據都不在這個倉裏：
+//! 期望值取自 `pnpm cli wubi-86.txt --format json`（分隔符 `空格`、第一列 `字符`、最大
+//! 碼長 4、無終止指示符、選重鍵表 `{2: ';', 3: "'"}`）。需要兩份不在本倉的數據：
 //!
 //! - 碼表：`yuhao-assess-data/tables/wubi-86.txt`（環境變量 `YUHAO_ASSESS_DATA` 指
 //!   `yuhao-assess-data` 的根，缺省找兄弟目錄）；
 //! - 字頻、字集、當量表：`yuhao-assess/public`（`YUHAO_ASSESS_PUBLIC`，缺省找兄弟目錄）。
 //!
-//! 缺任何一份就跳過，並直接寫到 stderr 說明跳過了什麼——不經 `eprintln!`，因為
-//! libtest 會吞掉通過的測試的 `eprintln!`，那樣「驗過了」和「沒東西可驗」看起來
-//! 一模一樣。
+//! 缺任何一份就跳過，並直接寫到 stderr：libtest 會吞掉通過的測試的 `eprintln!`。
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -43,10 +40,7 @@ fn locate(env: &str, sibling: &str, inner: &str) -> Option<PathBuf> {
 }
 
 fn skip(reason: &str) {
-    let _ = writeln!(
-        std::io::stderr(),
-        "\n[website_parity] 跳過：{reason}——這一條什麼都沒驗。\n"
-    );
+    let _ = writeln!(std::io::stderr(), "\n[website_parity] 跳過：{reason}\n");
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: PathBuf) -> T {

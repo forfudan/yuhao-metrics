@@ -1,8 +1,7 @@
 # maturin 的構建配置。`maturin develop --release` 裝進當前 Python 環境，
 # 之後 `import yuhao_metrics`。
 #
-# 版本號跟 Cargo 工作區走（`rust/Cargo.toml` 的 workspace.package.version），
-# 這裏不再寫一遍——寫兩遍必然有一天對不上。
+# 版本號跟 Cargo 工作區走（`rust/Cargo.toml` 的 workspace.package.version）。
 [build-system]
 requires = ["maturin>=1.7,<2.0"]
 build-backend = "maturin"

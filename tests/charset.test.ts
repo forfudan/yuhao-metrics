@@ -47,7 +47,7 @@ describe('filterByCharset', () => {
 })
 
 describe('getCJKBlocks', () => {
-  it('區塊定義只有 Rust 一份，這裏取得到', async () => {
+  it('取得到區塊定義', async () => {
     const blocks = await getCJKBlocks()
     const basic = blocks.find(b => b.id === 'cjk_basic')
     expect(basic?.start).toBe(0x4e00)

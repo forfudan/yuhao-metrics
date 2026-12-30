@@ -6,7 +6,7 @@ module.exports = {
   plugins: ['@typescript-eslint'],
   extends: ['eslint:recommended', 'plugin:@typescript-eslint/recommended'],
   rules: {
-    // wasm 邊界上的值本來就是 any，逐個標註不如認下來
+    // wasm 邊界上的值是 any
     '@typescript-eslint/no-explicit-any': 'off',
     'no-trailing-spaces': 'error',
   },

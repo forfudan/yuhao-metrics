@@ -1,7 +1,4 @@
-//! 簡碼效率 (short-code efficiency) —— 挑多少個字配簡碼，平均碼長能降到多少。
-//!
-//! 收攏 `shortCodeEfficiencyService.ts:計算指定字頻下之簡碼效率`。此前只有 TS 一
-//! 份，Python 那邊沒有對應實現，所以這是搬家。
+//! 簡碼效率 (short-code efficiency)：挑多少個字配簡碼，平均碼長能降到多少。
 
 use serde::{Deserialize, Serialize};
 
@@ -36,9 +33,8 @@ struct Candidate {
 
 /// 計算簡碼效率曲線。
 ///
-/// `short` / `full` 是字符到簡碼／全碼的映射，都應當已經帶上選重鍵——碼長算的是
-/// 實際擊鍵數。`max_code_length` 用來判定「這還算不算簡碼」：長度等於全碼最大碼長
-/// 的不算。
+/// `short` / `full` 是字符到簡碼／全碼的映射，都應當已經帶上選重鍵，因為碼長算的是
+/// 實際擊鍵數。長度不短於 `max_code_length` 的不算簡碼。
 ///
 /// 收益 = 字頻 ×（全碼長 − 簡碼長）。按收益降序取前 N 個配簡碼，其餘用全碼。
 pub fn short_code_efficiency(
@@ -51,7 +47,6 @@ pub fn short_code_efficiency(
     let mut candidates: Vec<Candidate> = Vec::new();
 
     for (character, &freq) in frequency {
-        // NaN 也跳過（TS 的 `|| 0`）。
         if freq.is_nan() || freq <= 0.0 {
             continue;
         }
@@ -79,7 +74,7 @@ pub fn short_code_efficiency(
         .iter()
         .filter(|c| c.short_len < c.full_len && c.short_len < max_code_length)
         .collect();
-    // 收益相同時按字符排序，好讓結果不依賴 HashMap 的遍歷次序。
+    // 收益相同時按字符排序，結果不依賴 HashMap 的遍歷次序。
     eligible.sort_by(|a, b| {
         b.gain
             .total_cmp(&a.gain)
@@ -116,37 +111,33 @@ pub fn short_code_efficiency(
     }
 }
 
-/// 網站與存檔共用的 N 值網格（`shortCodeEfficiencyService.ts:簡碼效率N值列表`）。
-///
-/// 方案存檔裏存的是這一組，對比頁按 N 值反查 0/25/50/100/200/500 那幾欄。
+/// yuhao-assess 的網頁與方案存檔用的 N 值網格。
 pub const SITE_N_VALUES: [usize; 28] = [
     0, 5, 10, 25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200,
     1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000,
 ];
 
-/// 網站 CLI（`pnpm cli`）不指定網格時的 N 值（`short-code-efficiency.ts:N_VALUES`）。
-/// 與 [`SITE_N_VALUES`] 不同，要與存檔對得上就用那一組。
+/// yuhao-assess 的命令行默認用的 N 值網格，與 [`SITE_N_VALUES`] 不同。
 pub const CLI_N_VALUES: [usize; 28] = [
     100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500,
     5000, 6000, 7000, 8000, 9000, 10000, 12000, 15000, 20000, 30000, 50000,
 ];
 
-/// 網站口徑的一個 N 值結果（存檔的 `N值結果` 一項）。
+/// [`short_code_efficiency_by_rank`] 在一個 N 值上的結果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NValueEfficiency {
-    /// 請求的 N 值本身（`最有效率的簡碼個數`），不是實際用上簡碼的字數——可用的字
-    /// 不足 N 個時兩者不同。
+    /// 請求的 N 值本身，不是實際用上簡碼的字數。可用的字不足 N 個時兩者不同。
     pub n: usize,
-    /// 字頻加權平均碼長（`字頻加權碼長`）：Σ(字頻 × 碼長) ÷ Σ字頻。
+    /// 字頻加權平均碼長：Σ(字頻 × 碼長) ÷ Σ字頻。
     pub weighted_code_length: f64,
 }
 
-/// 網站口徑的簡碼效率（存檔的 `某字頻下之簡碼效率`）。
+/// [`short_code_efficiency_by_rank`] 的結果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RankedShortCodeEfficiency {
-    /// `完整字符字符串`：按收益排序的前 max(N) 個字（不足則全部）連成的字串。
+    /// 按收益排序的前 max(N) 個字（不足則全部）連成的字串。
     pub ranked_characters: String,
-    /// `N值結果`，與傳入的 N 值同序。
+    /// 與傳入的 N 值同序。
     pub points: Vec<NValueEfficiency>,
 }
 
@@ -162,9 +153,8 @@ struct RankedCandidate<'a> {
 /// 簡碼按收益降序的排列（下標）。
 ///
 /// 簡碼取簡碼表裏最短的那個編碼、全碼取全碼表裏最長的那個（等長都取先出現的），
-/// 長度按 JS 的 UTF-16 碼元——這是 `short-code-efficiency.ts` 建 `shortCodeMap` /
-/// `fullCodeMap` 的做法。有效簡碼：簡碼比全碼短、且短於 `max_code_length`。排序是
-/// 穩定的，收益相同時保持字頻表的次序（`Array.prototype.sort` 的行為）。
+/// 長度按 UTF-16 碼元。有效簡碼：簡碼比全碼短、且短於 `max_code_length`。收益相同時保持
+/// 字頻表的次序。
 fn rank_short_codes<'a>(
     frequency: &'a OrderedFrequency,
     short: &CodeTable,
@@ -198,7 +188,6 @@ fn rank_short_codes<'a>(
 
     let mut candidates = Vec::new();
     for (character, freq) in frequency.iter() {
-        // NaN 也跳過（TS 的 `|| 0`）。
         if freq.is_nan() || freq <= 0.0 {
             continue;
         }
@@ -229,7 +218,7 @@ fn rank_short_codes<'a>(
     (candidates, ranked)
 }
 
-/// 按收益排序的**全部**有效簡碼字（`shortCodeEfficiencyService.ts:取按收益排序的簡碼字符`）。
+/// 按收益排序的全部有效簡碼字。
 ///
 /// 前 N 個就是該字頻下的 top N 簡碼。`short` / `full` 該是帶選重鍵的兩張表
 /// （`short_with_selection` / `full_with_selection`）。
@@ -246,16 +235,13 @@ pub fn ranked_short_code_characters(
         .collect()
 }
 
-/// 網站口徑的簡碼效率（`shortCodeEfficiencyService.ts:計算指定字頻下之簡碼效率`），
-/// 與網站逐位元一致。
+/// 按收益排名計算簡碼效率，結果與 yuhao-assess 的方案存檔逐位元一致。
 ///
-/// 與 [`short_code_efficiency`] 的三處不同，都是為了與存檔對得上：
+/// 與 [`short_code_efficiency`] 有三處不同：
 ///
 /// - 字頻是有序的，收益並列時按字頻表的次序，不按字符排；
 /// - 每個 N 值重新按字頻表的次序累加 Σ(字頻 × 碼長) 與 Σ字頻 再相除，不用前綴和；
 /// - 結果記請求的 N，不記 `min(N, 可用字數)`。
-///
-/// 網站傳的是**原始**的 `最大碼長`，沒有派生碼表時那個 `|| 4` 的缺省。
 pub fn short_code_efficiency_by_rank(
     frequency: &OrderedFrequency,
     short: &CodeTable,

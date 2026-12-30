@@ -1,5 +1,5 @@
 /**
- * 重碼 —— 靜態重碼與動態選重率。計算在 Rust 裏，這裏只做序列化與命名轉換。
+ * 重碼：靜態重碼、動態選重率與候選個數。
  */
 
 import type { CharFrequency, CodeTable } from '../types/code-table.js'
@@ -14,8 +14,8 @@ import { getWasmModule, serializeCodeTable } from '../wasm.js'
 /**
  * 重碼組裏誰算首選。
  *
- * - `byFrequency`：按字頻降序重排，最高頻的是首選。評估「這方案理論上能多好」。
- * - `asListed`：照碼表列出的次序。評估「這方案現在發出去是什麼樣」。
+ * - `byFrequency`：按字頻降序重排，最高頻的是首選。適合評估方案理論上能有多好。
+ * - `asListed`：照碼表列出的次序。適合評估碼表現在的樣子。
  */
 export type CandidateOrder = 'byFrequency' | 'asListed'
 
@@ -30,8 +30,8 @@ function selection(raw: any): DynamicSelection {
 /**
  * 靜態重碼：不看字頻，只看有多少字符跟別人撞了編碼。
  *
- * `charset` 給定時，重碼判定**只在該字符集內進行**——集外的字跟集內的字同碼不算
- * 重碼。GB2312 的重碼率不該被生僻字影響。
+ * `charset` 給定時，重碼判定只在該字符集內進行，集外的字跟集內的字同碼不算
+ * 重碼。
  */
 export async function calculateStaticDuplicates(
   codeTable: CodeTable,
@@ -71,7 +71,7 @@ export async function calculateDynamicSelection(
 }
 
 /**
- * 從**已帶選重鍵**的碼表算動態選重率——末位是數字就是要選重，不必重新分組。
+ * 從已帶選重鍵的碼表算動態選重率：末位是數字就是要選重，不必重新分組。
  *
  * 碼表自洽時應當與 `calculateDynamicSelection(..., 'asListed')` 相等；不等說明選
  * 重鍵標錯了。

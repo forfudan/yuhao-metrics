@@ -1,4 +1,4 @@
-//! PyO3 綁定 —— Python 調用方的入口。算法在 `yuhao_metrics_core`，這裏只做類型轉換。
+//! PyO3 綁定。算法在 `yuhao_metrics_core`，這裏只做類型轉換。
 //!
 //! 用法：
 //!
@@ -9,8 +9,7 @@
 //! ym.dynamic_selection(table, freq)["rate"]
 //! ```
 //!
-//! 傳 `dict` 是最省事的，但 **`dict` 沒有「碼表順序」可言**——需要
-//! `as_listed=True` 時要傳 `list[tuple[str, str]]`。
+//! 碼表也可以傳 `list[tuple[str, str]]`。`as_listed=True` 依賴碼表次序，要傳這一種。
 
 use std::collections::{HashMap, HashSet};
 
@@ -100,9 +99,6 @@ fn static_duplicates<'py>(
 }
 
 /// 動態選重。返回 `{"duplicate_mass", "total_mass", "rate"}`。
-///
-/// `quant.get_dynamic_dup_rate` 返回的是 `duplicate_mass`，TS 那份返回的是
-/// `rate`；兩個都在這裏，選哪個由調用方寫明。
 #[pyfunction]
 #[pyo3(signature = (code_table, frequency, as_listed = false))]
 fn dynamic_selection<'py>(
@@ -169,9 +165,7 @@ fn normalization(
 }
 
 /// 當量表查不到的碼對怎麼算：`"zero"` 計 0 仍佔分母、`"skip"` 整個跳過、
-/// `"hand"` 按左右手兜底（碼表生成器那一派）。
-///
-/// 認不出來的值當場報錯，不默默回退到某一種——三種算法得出的是三個不同的數。
+/// `"hand"` 按左右手兜底。其餘值報 `ValueError`。
 fn unknown_pair(unknown: &str) -> PyResult<core::equivalence::UnknownPair> {
     match unknown {
         "zero" => Ok(core::equivalence::UnknownPair::CountAsZero),
@@ -185,8 +179,7 @@ fn unknown_pair(unknown: &str) -> PyResult<core::equivalence::UnknownPair> {
 
 /// 字頻加權速度當量。
 ///
-/// 默認 `per_pair=False` + `skip_unknown_pairs=False`，即 `quant.get_equiv_score`
-/// 的行爲；配上 `pad_to=max_len` 就與它完全一致。
+/// 默認按字聚合，當量表查不到的碼對計 0 並佔分母；`pad_to` 給短碼補空格鍵。
 #[pyfunction]
 #[pyo3(signature = (
     code_table, frequency, equiv_table,
@@ -216,7 +209,7 @@ fn weighted_equivalent(
     ))
 }
 
-/// 單個編碼的速度當量。對應 `quant.get_equiv_score_for_pop_code`。
+/// 單個編碼的速度當量。
 #[pyfunction]
 #[pyo3(signature = (code, equiv_table, unknown = "zero", pad_to = None))]
 fn code_equivalent(
@@ -235,8 +228,7 @@ fn code_equivalent(
 
 /// 一批編碼各自的速度當量，次序與傳進來的一樣。
 ///
-/// 與逐個調用 [`code_equivalent`] 同值；當量表只過一次 FFI，所以碼位成千上萬時
-/// 快得多。`yuhao_build/metrics.py` 用的是 `unknown="hand", pad_to=4`。
+/// 與逐個調用 [`code_equivalent`] 同值；當量表只過一次 FFI，編碼多時快得多。
 #[pyfunction]
 #[pyo3(signature = (codes, equiv_table, unknown = "zero", pad_to = None))]
 fn code_equivalents(
@@ -317,7 +309,7 @@ fn ergo_score(
     ))
 }
 
-/// 單手率（頻率質量）。對應 `quant.get_single_hand_rate`。
+/// 單手率（頻率質量）。
 #[pyfunction]
 #[pyo3(signature = (code_table, frequency, min_len = 4))]
 fn single_hand_mass(code_table: TableArg, frequency: Frequency, min_len: usize) -> f64 {
@@ -362,7 +354,7 @@ fn is_in_block(character: &str, block_id: &str) -> bool {
 
 /// 按表定義的字集數據，Python 側形態：`{"的": {"is_gb2312": True, …}}`。
 ///
-/// 缺的鍵當 `False`，多的鍵忽略——上游那幾張表的列並不整齊。
+/// 缺的鍵當 `False`，多的鍵忽略。
 type CharsetDataArg = HashMap<String, HashMap<String, bool>>;
 
 fn charset_data(arg: Option<CharsetDataArg>) -> Option<core::charset::CharsetData> {

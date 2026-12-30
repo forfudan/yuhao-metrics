@@ -1,5 +1,5 @@
 /**
- * 連續文本當量 —— 成段文本下的擊鍵速度分佈，蒙特卡洛抽樣。
+ * 連續文本當量：成段文本下的擊鍵速度分佈，用蒙特卡洛抽樣估計。
  */
 
 import type { CharFrequency, CodeTable, EquivTable, SelectionKeys } from '../types/code-table.js'

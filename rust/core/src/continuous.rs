@@ -1,23 +1,17 @@
-//! 連續文本當量 (continuous-text speed equivalent) —— 成段文本下的擊鍵速度分佈。
+//! 連續文本當量 (continuous-text speed equivalent)：成段文本下的擊鍵速度分佈。
 //!
-//! 收攏 `yuhao-assess/src/services/continuousEquivalentService.ts`。做法：把語料映射
-//! 爲按鍵序列，用蒙特卡洛抽樣截取固定長度的窗口，逐窗口求相鄰碼對的平均當量，得到
-//! 當量的分佈。網頁存檔（方案 JSON 的 `測評結果.連續文本當量`）就是這裏算的數，逐位
-//! 元組對得上——所以下面幾處看起來多餘的細節一個都不能省：
+//! 把語料映射爲按鍵序列，用蒙特卡洛抽樣截取固定長度的窗口，逐窗口求相鄰碼對的平均
+//! 當量，得到當量的分佈。結果與 yuhao-assess 方案存檔裏的 `連續文本當量` 逐位相同，
+//! 這取決於以下幾點：
 //!
-//! - **下標是 UTF-16 碼元，不是字符。** TS 的 `length`／`substring` 量的是碼元，於是
-//!   [`ContinuousStats::corpus_chars`] 是碼元數，窗口可以把一個擴展區漢字切成兩半
-//!   （半個代理對查不到按鍵，靜靜跳過）。碼長（簡碼分檔的收益）同理。
-//! - **捨入照 JS 的 `Math.round`**（`.5` 一律向上），不是 `f64::round`。
-//! - **求和次序照 TS**：窗口內從左到右，均值與方差在升序樣本上從小到大。
-//! - **同收益的簡碼保持字頻表的原有次序**（TS 的 `sort` 是穩定的，次序來自
-//!   `Object.entries`，即字頻 JSON 的鍵序）。所以字頻在這裏是有序的切片，不是
-//!   [`Frequency`](crate::Frequency) 那種哈希表。
+//! - 下標是 UTF-16 碼元，不是字符。[`ContinuousStats::corpus_chars`] 是碼元數；窗口
+//!   可以把一個擴展區漢字切成兩半，半個代理對查不到按鍵，跳過。碼長同樣按碼元計。
+//! - 捨入照 JS 的 `Math.round`（`.5` 向上），不是 `f64::round`。
+//! - 求和次序固定：窗口內從左到右，均值與方差在升序樣本上從小到大。
+//! - 收益相同的簡碼保持字頻表的次序，所以字頻用保序的 [`OrderedFrequency`]。
 //!
-//! # 種子
-//!
-//! 網頁與 `pnpm recompute` 都不傳種子，每一次調用（兩個口徑、五個字頻、每個檔位）
-//! 都用同一個 [`DEFAULT_SEED`] 從頭開始——各口徑抽到的是同一批窗口起點，差別全在碼表。
+//! 種子不指定時用 [`DEFAULT_SEED`]。種子相同，不同碼表抽到的是同一批窗口起點，結果
+//! 可以直接比較。
 
 use std::collections::HashMap;
 
@@ -97,14 +91,14 @@ impl Corpus {
         Self::from_cleaned(&clean_corpus(raw))
     }
 
-    /// 從已清洗的文本建立，不再過濾——與 TS 一樣，非漢字也會去查碼表。
+    /// 從已清洗的文本建立，不再過濾；非漢字也會去查碼表。
     pub fn from_cleaned(cleaned: &str) -> Self {
         Self {
             units: cleaned.encode_utf16().collect(),
         }
     }
 
-    /// 語料長度（UTF-16 碼元數），即存檔裏的 `語料字數`。
+    /// 語料長度（UTF-16 碼元數）。
     pub fn len(&self) -> usize {
         self.units.len()
     }
@@ -114,7 +108,7 @@ impl Corpus {
     }
 }
 
-/// mulberry32 僞隨機數發生器，與 TS 的 `創建隨機發生器` 逐位相同。
+/// mulberry32 僞隨機數發生器。
 #[derive(Debug, Clone)]
 pub struct Mulberry32 {
     state: u32,
@@ -166,7 +160,7 @@ pub struct CompactDistribution {
     pub counts: Vec<u64>,
 }
 
-/// 連續文本當量統計。序列化後的鍵名與存檔相同。
+/// 連續文本當量統計。序列化後的鍵名與 yuhao-assess 的方案存檔相同。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContinuousStats {
     /// 有效樣本數（窗口裏至少有一個查得到的碼對）。
@@ -208,7 +202,7 @@ pub struct ContinuousStats {
 pub enum ContinuousError {
     /// 語料不足一個窗口。
     CorpusShorterThanWindow { corpus: usize, window: usize },
-    /// 沒有一個窗口查得到碼對——碼表或當量表多半不對。
+    /// 沒有一個窗口查得到碼對，多半是碼表或當量表不對。
     NoValidSamples,
 }
 
@@ -571,12 +565,11 @@ fn utf16_len(s: &str) -> usize {
 /// 按收益排出有效簡碼字，大者在前。
 ///
 /// 有效簡碼：簡碼比全碼短，且短於 `max_code_length`；收益 = 字頻 ×（全碼長 − 簡碼長），
-/// 碼長按 UTF-16 碼元計。`frequency` 字頻 ≤ 0 的字跳過；**收益相同的保持 `frequency`
-/// 的次序**（TS 穩定排序，次序來自字頻 JSON 的鍵序），所以字頻要用保序的
-/// [`OrderedFrequency`]（歸一化與繁簡聯合見它的 `normalized`、`merge_max`）。
+/// 碼長按 UTF-16 碼元計。`frequency` 字頻 ≤ 0 的字跳過；收益相同的保持 `frequency`
+/// 的次序。
 ///
-/// 與 [`short_code::short_code_efficiency`](crate::short_code::short_code_efficiency)
-/// 用同一條收益規則，但那一支同收益時按字符排序，次序不同，所以不共用。
+/// [`short_code::short_code_efficiency`](crate::short_code::short_code_efficiency) 用同一條
+/// 收益規則，但並列時按字符排序。
 pub fn rank_short_codes(
     frequency: &OrderedFrequency,
     short: &HashMap<String, String>,
@@ -585,7 +578,6 @@ pub fn rank_short_codes(
 ) -> Vec<String> {
     let mut eligible: Vec<(&str, f64)> = Vec::new();
     for (character, freq) in frequency.iter() {
-        // NaN 也跳過（TS 的 `|| 0`）。
         if freq.is_nan() || freq <= 0.0 {
             continue;
         }
@@ -600,7 +592,7 @@ pub fn rank_short_codes(
             eligible.push((character, freq * (f_len as f64 - s_len as f64)));
         }
     }
-    // 穩定排序，與 TS 的 `(a, b) => b.收益 - a.收益` 同序。
+    // 穩定排序：收益相同的保持原有次序。
     eligible.sort_by(|a, b| b.1.total_cmp(&a.1));
     eligible.into_iter().map(|(c, _)| c.to_string()).collect()
 }
@@ -631,7 +623,7 @@ pub fn short_code_tiers(ranked_len: usize) -> Vec<(ShortCodeTier, usize)> {
         .collect()
 }
 
-/// 一個字頻下各檔的連續文本當量（`計算一字頻簡碼分檔當量`）。
+/// 一個字頻下各檔的連續文本當量。
 ///
 /// `full` / `short` 是「全碼加選重鍵表」與「簡碼加選重鍵表」（每字一碼）。每一檔
 /// 都用同一個 `options`，即同一個種子。
@@ -677,7 +669,7 @@ mod tests {
 
     #[test]
     fn mulberry32_matches_the_typescript_sequence() {
-        // 由 TS 的 `創建隨機發生器(20260801)` 在 Node 裏印出。
+        // 期望值由同一算法的 JavaScript 實現在 Node 裏算出。
         let mut rng = Mulberry32::new(DEFAULT_SEED);
         let expected = [
             0.25129492254927754,

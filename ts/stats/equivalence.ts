@@ -1,5 +1,5 @@
 /**
- * 速度當量 —— 敲完一個編碼要花多少「時間單位」。
+ * 速度當量：敲完一個編碼要花多少「時間單位」。
  */
 
 import type { CharFrequency, CodeTable, EquivTable, SelectionKeys } from '../types/code-table.js'
@@ -8,12 +8,12 @@ import { getWasmModule, serializeCodeTable } from '../wasm.js'
 import type { UnknownPair } from '../wasm.js'
 
 /**
- * 聚合方式。**兩者不是同一個數。**
+ * 聚合方式。
  *
- * - `perCharacter`：先把一個字的碼對取均值，再按字頻加權。`quant.py` 的行爲。
- * - `perPair`：把全表的碼對放在一起按出現頻率取均值。yuhao-assess 的行爲。
+ * - `perCharacter`：先把一個字的碼對取均值，再按字頻加權。
+ * - `perPair`：把全表的碼對放在一起按出現頻率取均值。
  *
- * 碼長一律相同且字頻歸一化時二者相等，碼長不齊時就不等——而簡碼表的碼長從來不齊。
+ * 碼長一律相同且字頻歸一化時二者相等，碼長不齊時不等。
  */
 export type EquivAggregation = 'perCharacter' | 'perPair'
 

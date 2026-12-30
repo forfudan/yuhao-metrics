@@ -1,17 +1,9 @@
-//! 字集歸屬 (charset membership) —— CJK 區塊。
+//! 字集歸屬 (charset membership)：CJK 區塊與按表定義的字集。
 //!
-//! **這裏是唯一的一份 CJK 區塊定義（RECONCILIATION #4）。** 此前它有兩份：一處
-//! 寫死的 `0x4E00..=0x9FFF`，和一份 JSON 表。兩份都對，但沒有機制保證它們一直都
-//! 對——擴展 J 區的上界在 Unicode 17.0 動過，動的只是 JSON 那份。
+//! 區塊的上下界只在 [`CJK_BLOCKS`] 定義一次，wasm 與 Python 綁定都從這裏導出。
 //!
-//! 現在 TS 那一側由 wasm 導出（`cjk_blocks()`），JSON 不再隨包發佈。
-//!
-//! **收攏的價值 2026-09-02 兌現了一次**：Unicode 18.0 只動一格（擴展 D 的填充上界
-//! 加一），而全樹只有這一處要改——`grep 2B81D` 剩下的全是產物裏的數據行。從前那是
-//! 兩處，而擴展 J 那一次只改到了其中一處。
-//!
-//! 通用規範漢字表、GB2312 這類**按表**定義的字集不在這裏——它們是數據不是常量，
-//! 由調用方傳一個 `HashSet<String>` 進來（見 [`crate::duplicate::static_duplicates`]）。
+//! GB2312、通用規範漢字表、國字這類按表定義的字集不在本庫裏，由調用方以
+//! [`CharsetData`] 傳入。
 
 use serde::{Deserialize, Serialize};
 
@@ -22,19 +14,13 @@ pub struct Block {
     pub id: &'static str,
     pub name: &'static str,
     pub start: u32,
-    /// 該區塊**實際填充到**的碼位（閉區間）。理論字符數按它算。
+    /// 該區塊實際填充到的碼位（閉區間）。字集歸屬與理論字數都按它算。
     pub end: u32,
-    /// Unicode 分給該區塊的**名義**上界（閉區間）。與 `end` 相等表示已填滿。
-    ///
-    /// 判斷一個字是不是漢字一律用 `end`——名義上界會把未分配的碼位也算進來。
-    /// 這一欄只在要說明「這個區塊還空着幾格」時用。
+    /// Unicode 分給該區塊的名義上界（閉區間）。與 `end` 相等表示已填滿。
     pub nominal_end: u32,
 }
 
-/// Unicode 18.0。每個區塊兩個上界：`end` 是**實際填充到**的碼位，判斷一個字是不
-/// 是漢字、算理論字符數都用它；`nominal_end` 是 Unicode 分給該區塊的名義上界，只
-/// 在要說明「這一區還空着幾格」時用。十一個區塊裏有六個兩者不等（D/E/F/G/I/J），
-/// 共空着 31 格。
+/// CJK 統一漢字區塊，Unicode 18.0。
 pub const CJK_BLOCKS: &[Block] = &[
     Block {
         id: "cjk_basic",
@@ -68,10 +54,8 @@ pub const CJK_BLOCKS: &[Block] = &[
         id: "cjk_d",
         name: "CJK擴展D區",
         start: 0x2B740,
-        // Unicode 18.0 給這一區加了一個字（U+2B81E 𫠞），是 18.0 對這張表的**全部**
-        // 改動——十一個區塊逐一對過 `Unihan_IRGSources-18.0.0`，其餘十個的填充上界一
-        // 個都沒動。小篆那一區（U+3D000〜U+3FC3F）不進這張表：它不是 CJK 統一表意文
-        // 字，進來會改變「這個字算不算漢字」，而今天全樹沒有一處要處理篆字。
+        // U+2B81E 𫠞 是 Unicode 18.0 新增的。小篆（U+3D000〜U+3FC3F）不是 CJK 統一表意文
+        // 字，不列入本表。
         end: 0x2B81E,
         nominal_end: 0x2B81F,
     },
@@ -134,8 +118,7 @@ pub fn is_in_block(character: &str, block_id: &str) -> bool {
         .is_some_and(|c| (block.start..=block.end).contains(&(c as u32)))
 }
 
-/// 字符落在哪些區塊裏。區塊互不重疊，所以最多一個——返回 `Vec` 是爲了跟 TS 那份
-/// 的簽名一致，將來若加入重疊的兼容區也不必改調用方。
+/// 字符落在哪些區塊裏。區塊互不重疊，所以最多一個。
 pub fn blocks_of(character: &str) -> Vec<&'static str> {
     let Some(c) = character.chars().next() else {
         return Vec::new();
@@ -150,8 +133,8 @@ pub fn blocks_of(character: &str) -> Vec<&'static str> {
 
 /// 累積字集 `cjk_to_*` 的區塊次序。
 ///
-/// **不是碼位次序。** 擴展 I 區的碼位（U+2EBF0）落在 F 和 G 之間，但「到 G 區」
-/// 指的是基本區加擴展 A–G，不含 I。按碼位排會把 I 悄悄算進去。
+/// 不是碼位次序：擴展 I 區的碼位（U+2EBF0 起）在 F 和 G 之間，而「到 G 區」指基本區加
+/// 擴展 A–G，不含 I。
 pub const CUMULATIVE_ORDER: &[&str] = &[
     "cjk_basic",
     "cjk_a",
@@ -184,13 +167,11 @@ pub type CharsetData = std::collections::HashMap<String, CharsetRecord>;
 ///
 /// 支持三類名字：
 ///
-/// - `cjk_basic` / `cjk_a`…`cjk_j`（也接受 `cjk_ext_a` 這種舊寫法）——單個區塊。
-/// - `cjk_to_a`…`cjk_to_j` —— 基本區起的累積範圍。
-/// - `gb2312` / `tonggui` / `guozi` / `tonggui_guozi` —— 按表定義，需要 `data`。
+/// - `cjk_basic` / `cjk_a`…`cjk_j`（也接受 `cjk_ext_a` 這種寫法）：單個區塊。
+/// - `cjk_to_a`…`cjk_to_j`：從基本區起的累積範圍。
+/// - `gb2312` / `tonggui` / `guozi` / `tonggui_guozi`：按表定義，需要 `data`。
 ///
-/// 名字不認識或者該給的表沒給，一律返回 `false`。此前這段邏輯有兩份：TS 那邊 21
-/// 個幾乎一樣的過濾函數，Rust 這邊一份只認 `cjk_basic` 與 `tonggui_guozi` 的縮水
-/// 版——兩份對 `cjk_to_g` 的答案本來就不一樣。
+/// 名字不認識，或者需要 `data` 而沒給，一律返回 `false`。
 pub fn is_in_charset(character: &str, charset: &str, data: Option<&CharsetData>) -> bool {
     let normalized = normalize_charset_name(charset);
 
@@ -245,11 +226,10 @@ pub fn block_size(block_id: &str) -> Option<usize> {
     block(block_id).map(|b| (b.end - b.start + 1) as usize)
 }
 
-/// 網站「靜態重碼」「候選個數」兩項逐行列出的十四個字集，次序即網站上的次序。
+/// 靜態重碼、候選個數逐行列出的十四個字集。
 ///
-/// 名字（[`CumulativeCharset::name`]）是存檔 JSON 裏的鍵，即 `charsetService.ts` 的
-/// `累積漢字集名稱型别`。前三個按表定義，要調用方給 [`CharsetData`]；其餘十一個按
-/// 區塊定義，區塊取自 [`CJK_BLOCKS`]。
+/// 前三個按表定義，需要調用方給 [`CharsetData`]；其餘十一個按 [`CJK_BLOCKS`] 定義。
+/// [`CumulativeCharset::name`] 是 yuhao-assess 方案存檔裏的鍵名。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CumulativeCharset {
     Gb2312,
@@ -269,7 +249,7 @@ pub enum CumulativeCharset {
 }
 
 impl CumulativeCharset {
-    /// 全部十四個，網站上的次序。
+    /// 全部十四個，按存檔裏的次序。
     pub const ALL: [Self; 14] = [
         Self::Gb2312,
         Self::Tonggui,
@@ -367,7 +347,7 @@ impl CumulativeCharset {
             .collect()
     }
 
-    /// 理論字數（`getTheoreticalCharsetSize`）。
+    /// 理論字數。
     ///
     /// 按表定義的三個是表裏標了該字集的字數，沒給 `data` 時為 0；按區塊定義的是
     /// 各區塊填充範圍的字數之和，「到 X 區」沿 [`CUMULATIVE_ORDER`] 累加到 X 為止。
@@ -424,9 +404,8 @@ mod tests {
         assert_eq!(block("cjk_j").unwrap().nominal_end, 0x3347F);
     }
 
-    /// TS 那一側（`ts/types/cjk-blocks.ts`）寫的是 `nominalEnd`，靠的是 `Block` 上
-    /// 那個 `rename_all = "camelCase"`。拿掉它，wasm 會改發 `nominal_end`，而 TS
-    /// 只會讀到 `undefined`——不報錯，所以在這裏釘住。
+    /// `ts/types/cjk-blocks.ts` 按 `nominalEnd` 讀這一欄。鍵名若變成 `nominal_end`，TS
+    /// 讀到的是 `undefined`，不會報錯。
     #[test]
     fn the_wasm_payload_uses_the_names_ts_reads() {
         let json = serde_json::to_string(&CJK_BLOCKS[0]).unwrap();
@@ -445,7 +424,7 @@ mod tests {
     fn membership_follows_the_filled_bound_not_the_nominal_one() {
         // U+2B81E 𫠞 是 Unicode 18.0 加的，擴D 的最後一個字。
         assert!(is_in_block("\u{2B81E}", "cjk_d"));
-        // U+2B81F 是名義上界，至今未分配——按名義上界判就會把它當成漢字。
+        // U+2B81F 是名義上界，尚未分配，不算漢字。
         assert!(!is_in_block("\u{2B81F}", "cjk_d"));
         assert!(blocks_of("\u{2B81F}").is_empty());
     }
@@ -558,9 +537,8 @@ mod tests {
 
     #[test]
     fn unicode_18_extended_block_d_by_one() {
-        // U+2B81E 𫠞（日部四畫）是 Unicode 18.0 唯一一個新的 CJK 統一表意文字，
-        // 而它落在擴展 D 區的尾巴上——17.0 的填充上界是 U+2B81D。這一條同時釘住
-        // 「填充上界不是名義上界」：名義上界 U+2B81F 至今仍空着。
+        // U+2B81E 𫠞 是 Unicode 18.0 新增的，落在擴展 D 區末尾；名義上界 U+2B81F 尚未
+        // 分配。
         assert!(is_in_charset("\u{2B81E}", "cjk_d", None));
         assert_eq!(blocks_of("\u{2B81E}"), vec!["cjk_d"]);
         assert!(blocks_of("\u{2B81F}").is_empty());

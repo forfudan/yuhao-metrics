@@ -3,15 +3,15 @@ import type { CharFrequencies, CharFrequency } from '../types/index.js'
 /**
  * 字頻數據的默認基址。數據本身不在本包裏，由這個站點提供。
  *
- * ⚠️ 下面那兩支加載函數**會聯網**。要換數據源就傳 `baseUrl`；完全不想聯網就自己
- * 準備 `Record<字, 數>` 餵給各指標——本庫的所有函數都只吃現成的碼表與字頻。
+ * 下面兩個加載函數會聯網。要換數據源就傳 `baseUrl`；也可以自己準備字頻，不用這兩個
+ * 函數。
  */
 export const ASSESS_DATA_BASE = 'https://zhuyuhao.com/yuhao-assess-data/data'
 
 /**
  * 加載四份字頻（知乎語料、簡體、繁體、古籍），返回 `{ zhihu, sc, tc, guji }`。
  *
- * 檔裏是**頻數**（絕對計數）不是頻率；各指標按總和歸一，所以兩者等價。
+ * 文件裏是頻數（絕對計數），不是頻率。
  */
 export async function loadCharFrequencies(
   baseUrl: string = ASSESS_DATA_BASE
@@ -62,8 +62,7 @@ export async function loadCharsetData(
 }
 
 /**
- * 把 CSV 解析成記錄數組。**只按逗號切，不處理引號與轉義**——夠這個庫自己讀
- * 那幾份字集表用，不是一個通用 CSV 解析器。
+ * 把 CSV 解析成記錄數組。只按逗號切，不處理引號與轉義。
  */
 export function parseCSV(text: string, hasHeader: boolean = true): string[][] {
   const lines = text.split('\n').filter(line => line.trim())

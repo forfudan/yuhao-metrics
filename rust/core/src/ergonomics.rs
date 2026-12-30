@@ -1,9 +1,4 @@
-//! 人機工程 (ergonomics) —— 按鍵分佈、鍵位分數、單手率。
-//!
-//! 收攏 `yulib/quant.py` 的 `get_ergo_score` / `get_ergo_score_for_pop` /
-//! `get_single_hand_rate`，以及 `keyboardHeatmapService.ts:計算按鍵計數`。
-//! 鍵位分數此前只有 Python 一份，沒有 TS 對照，所以這裏是搬家不是裁決；搬家的
-//! 收穫是那兩份 Python 的差別終於寫在一處了（見 [`ErgoProfile`]）。
+//! 人機工程 (ergonomics)：按鍵分佈、鍵位分數、單手率。
 
 use std::collections::HashMap;
 
@@ -15,7 +10,7 @@ pub const LEFT_HAND: &str = "qwertasdfgzxcvb";
 /// 右手負責的鍵。
 pub const RIGHT_HAND: &str = "yuiophjklnm";
 
-/// 字根碼位用的理想鍵頻權重（`quant.py:PRIORITY_OF_KEYS`）。
+/// 字根碼位用的理想鍵頻權重。
 ///
 /// 數字本身不是頻率，是「這個鍵有多好用」的打分；用之前會歸一化成一個分佈。
 pub const KEY_PRIORITY: [(char, f64); 26] = [
@@ -47,7 +42,7 @@ pub const KEY_PRIORITY: [(char, f64); 26] = [
     ('z', 1.0),
 ];
 
-/// 簡碼用的理想鍵頻權重（`quant.py:PRIORITY_OF_KEYS_FOR_POP`）。
+/// 簡碼用的理想鍵頻權重。
 pub const KEY_PRIORITY_FOR_SHORT_CODE: [(char, f64); 26] = [
     ('f', 55.0),
     ('j', 55.0),
@@ -86,16 +81,13 @@ pub struct Adjustment {
     pub when_above: bool,
     /// 新的實測值 = 理想值 + 偏差 × `factor`。0 表示按理想值算，即完全免罰。
     ///
-    /// **負數不是筆誤，而且符號有實際後果。** 分數本身是偏差的平方，符號不影響它；
-    /// 但規則是按順序改寫同一列的，負係數會把一個「高於理想」的鍵翻到理想值之下，
-    /// 於是後面那條「低於理想就補齊」的規則就會命中它，把懲罰清成 0。`quant.py`
-    /// 寫的就是 `(best - freq) / 4 + best`，這裏原樣照搬。
+    /// 可以是負數。分數是偏差的平方，符號本身不影響它；但規則是按順序改寫同一列的，負係數
+    /// 會把一個高於理想的鍵翻到理想值之下，於是後面「低於理想就補齊」的規則會命中它，把懲罰
+    /// 清成 0。
     pub factor: f64,
 }
 
 /// 鍵位分數的一套參數：理想分佈 + 一串偏差調整。
-///
-/// 兩份 Python 實現的差別全在這裏，一眼可比。
 #[derive(Debug, Clone)]
 pub struct ErgoProfile {
     pub priority: Vec<(char, f64)>,
@@ -103,7 +95,7 @@ pub struct ErgoProfile {
 }
 
 impl ErgoProfile {
-    /// `quant.py:get_ergo_score` —— 字根碼位用。
+    /// 字根碼位用。
     pub fn zigen() -> Self {
         Self {
             priority: KEY_PRIORITY.to_vec(),
@@ -142,14 +134,10 @@ impl ErgoProfile {
         }
     }
 
-    /// `quant.py:get_ergo_score_for_pop` —— 簡碼用。
+    /// 簡碼用。
     ///
-    /// 注意規則次序有實際後果：`dkei` 和 `fjsla` 的係數是負的，會把這些鍵的實測值
-    /// 壓到理想值之下，隨後 `aeiou` 那條「低於理想就補齊」又把 `a` `e` `i` 拉回理想
-    /// 值。於是這三個鍵高頻時**完全不罰**，而不是罰四分之一或一半。
-    ///
-    /// 把負係數當筆誤「修」成正的，分數會變（實測差 0.022，約 0.6%），因爲翻不到
-    /// 理想值之下就觸發不了後面那條補齊。改成並行求值同理。
+    /// 規則次序有實際後果：`dkei` 和 `fjsla` 的係數是負的，會把這些鍵的實測值壓到理想值
+    /// 之下，隨後 `aeiou` 那條又把 `a` `e` `i` 補回理想值。所以這三個鍵高頻時完全不罰。
     pub fn short_code(no_z: bool) -> Self {
         let mut priority = KEY_PRIORITY_FOR_SHORT_CODE.to_vec();
         if no_z {
@@ -204,8 +192,7 @@ impl ErgoProfile {
 
 /// 按鍵計數：每個按鍵被敲到的字頻加權次數。
 ///
-/// 數的是**全部編碼**，不只首選——熱力圖要的是「這個鍵一共被按了多少」。`_` 記作
-/// `space`，大寫按小寫算。
+/// 數的是全部編碼，不只首選。`_` 記作 `space`，大寫按小寫算。
 pub fn key_counts(
     table: &CodeTable,
     frequency: &Frequency,
@@ -230,11 +217,7 @@ pub fn key_counts(
     counts
 }
 
-/// 26 個字母各自的字頻加權出現次數。只數 a–z，其它字符（數字、`_`、標點）不計。
-///
-/// `quant.py` 那份是 `key_freq_dict[letter] += frequency`，遇到非字母直接
-/// `KeyError` 崩掉。這裏改成跳過：一個帶選重數字的碼表不該讓評分函數拋異常。
-/// **這是一處有意的行爲改變**，記在 `docs/RECONCILIATION.md`。
+/// 26 個字母各自的字頻加權出現次數。只數 a–z，數字、`_`、標點跳過。
 pub fn letter_counts(table: &CodeTable, frequency: &Frequency) -> [f64; 26] {
     let mut counts = [0.0; 26];
 
@@ -261,7 +244,7 @@ fn letter_index(c: char) -> Option<usize> {
 /// 鍵位分數：實測鍵頻分佈與理想分佈的偏離度，越小越好。
 ///
 /// 兩個分佈都歸一化後逐鍵求差，按 [`ErgoProfile`] 的規則縮放偏差，平方後求平均，
-/// 再乘 10000（純粹爲了讀數好看，和 `quant.py` 一致）。
+/// 再乘 10000。
 pub fn ergo_score(table: &CodeTable, frequency: &Frequency, profile: &ErgoProfile) -> f64 {
     let counts = letter_counts(table, frequency);
     let observed_total: f64 = counts.iter().sum();
@@ -288,7 +271,7 @@ pub fn ergo_score(table: &CodeTable, frequency: &Frequency, profile: &ErgoProfil
         };
     }
 
-    // 規則按順序改寫 observed，後一條看到的是前一條的結果——見 short_code 的註釋。
+    // 規則按順序改寫 observed，後一條看到的是前一條的結果，見 `ErgoProfile::short_code`。
     for adjustment in &profile.adjustments {
         for c in adjustment.keys.chars() {
             let Some(i) = letter_index(c) else { continue };
@@ -305,10 +288,9 @@ pub fn ergo_score(table: &CodeTable, frequency: &Frequency, profile: &ErgoProfil
 
 /// 單手率：編碼的所有按鍵落在同一隻手上的字符，佔多少字頻。
 ///
-/// `min_len` 以下的短碼不算——單手敲兩個鍵不構成問題，`quant.py` 默認 4。
+/// 短於 `min_len` 的編碼不算。
 ///
-/// 返回的是**頻率質量**：字頻歸一化時它就是比例，不歸一化時隨總頻數縮放。這一點
-/// 跟 `quant.py` 一致（它同樣不除以總和）。
+/// 返回的是頻率質量：字頻歸一化時它就是比例，不歸一化時隨總頻數縮放。
 pub fn single_hand_mass(table: &CodeTable, frequency: &Frequency, min_len: usize) -> f64 {
     table
         .iter()
@@ -375,7 +357,7 @@ mod tests {
     fn a_negative_factor_plus_a_later_clamp_means_no_penalty_at_all() {
         // 簡碼參數集裏 a 高頻時：fjsla 把它壓到理想值之下（係數 -0.5），
         // 隨後 aeiou 那條把它補回理想值，於是完全不罰。把 -0.5 改成 +0.5
-        // 就罰一半——這正是符號的後果。
+        // 就罰一半。
         let profile = ErgoProfile::short_code(false);
         let mut table = CodeTable::new();
         let mut f = Frequency::new();
@@ -403,7 +385,7 @@ mod tests {
         }
         assert!(
             ergo_score(&table, &f, &flipped) != ergo_score(&table, &f, &profile),
-            "符號翻轉必須改變分數，否則這條註釋是錯的"
+            "符號翻轉必須改變分數"
         );
     }
 

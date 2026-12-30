@@ -1,9 +1,6 @@
-# 測試：Rust 的算法、TypeScript 的綁定，以及「包裏到底有什麼」。
+# Rust 的算法、TypeScript 的綁定，以及發佈包的內容。
 #
-# TS 的測試會載 wasm，而 `wasm/`、`wasm-node/` 是構建產物、不在倉裏，所以**必須先
-# 編 wasm 再跑 TS 測試**，次序錯了的話只有 `utils.test.ts` 能過，其餘整批報
-# 「WASM 加載失敗」。wasm-pack 用發佈頁的預編譯二進制（幾秒），`cargo install`
-# 要三分鐘。
+# TS 的測試要載 wasm，而 wasm 是構建產物、不在倉裏，所以先構建再測試。
 name: ci
 
 on:
@@ -20,8 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # pnpm 的版本由 package.json 的 `packageManager` 定；這裏再寫一個 version
-      # 會與它相撞。
+      # pnpm 的版本由 package.json 的 `packageManager` 決定。
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
@@ -41,7 +37,7 @@ jobs:
             | sudo tar -xz --strip-components=1 -C /usr/local/bin --wildcards '*/wasm-pack'
           wasm-pack --version
 
-      - name: 算法的測試（core 不帶綁定，所以測得到）
+      - name: 算法的測試
         run: cd rust && cargo test -p yuhao-metrics-core
 
       - name: clippy
@@ -58,18 +54,15 @@ jobs:
       - run: pnpm run lint
 
       - name: 包裏必須有 wasm
-        # 少了 wasm 的包裝上去就是「WASM 加載失敗」，而這一步只數檔名，秒級。
-        # `prepack` 會刪掉 wasm-pack 寫在 out-dir 裏的 `.gitignore`——不刪的話
-        # npm 按目錄認它，那兩個目錄一個檔都進不了包。
+        # wasm-pack 在 out-dir 裏寫一個內容是 `*` 的 `.gitignore`，npm 會照它排除整個目錄；
+        # `prepack` 把它刪掉。
         run: |
           npm pack --dry-run 2>&1 | tee /tmp/pack.txt
           grep -q "wasm/yuhao_metrics_bg.wasm" /tmp/pack.txt
           grep -q "wasm-node/yuhao_metrics_bg.wasm" /tmp/pack.txt
 
       - name: CJS 與 ESM 兩條路都要載得進來
-        # 本包是 `"type": "module"`，所以 CJS 產物必須是 `.cjs`——叫 `.cjs.js` 的話
-        # Node 按擴展名判成 ESM，`require()` 的人當場 `exports is not defined`，
-        # 而打包器按內容判、vitest 只走 ESM，這個洞不會被別的測試照出來。
+        # 本包是 `"type": "module"`，所以 CJS 產物的擴展名必須是 `.cjs`。
         run: |
           node --input-type=module -e "
             const m = await import('./dist/index.js')

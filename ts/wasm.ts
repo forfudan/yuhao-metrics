@@ -1,11 +1,8 @@
 /**
- * WASM 加載器 —— 本庫的計算全部在 Rust 裏，這裏只負責把模塊取來。
- *
- * 沒有 JS 回退。同一個公式寫兩遍，遲早有一遍是錯的，而錯的那遍平時不跑，
- * 誰也不知道它錯了（見 docs/RESTRUCTURE.md §8.2）。
+ * WASM 加載器。計算全部在 Rust 裏，沒有 JS 回退。
  */
 
-/** 碼表的傳輸形態。數組形態保序，對象形態不保序——`asListed` 要用前者。 */
+/** 碼表的傳輸形態。數組形態保序，對象形態不保序；`asListed` 要用前者。 */
 export type CodeTableJson = Record<string, string | string[]> | Array<[string, string | string[]]>
 
 /**
@@ -143,10 +140,6 @@ function isNode(): boolean {
  * - `wasm/`（`--target web`）：瀏覽器用，`default()` 自己去 fetch 那個 .wasm。
  * - `wasm-node/`（`--target nodejs`）：Node 用，require 時就把二進制讀進來了，
  *   不必初始化。
- *
- * 之前這裏只用 web 那份，在 Node 裏手動讀字節餵給它——`require`/`__dirname` 在
- * ESM 包裏根本不存在，那條路從來沒跑通過；換成 `node:fs` 之後又觸發 vite 把
- * .wasm 當資源內聯成 187 KB 的 data: URL。兩份產物本來就是爲這件事準備的。
  */
 async function initWasm(): Promise<WasmModule> {
   if (wasmModule) {
@@ -189,10 +182,9 @@ export function isWasmLoaded(): boolean {
 }
 
 /**
- * 把 `Map` 形態的碼表轉成傳輸形態，**保序**。
+ * 把 `Map` 形態的碼表轉成傳輸形態，保序。
  *
- * `Map` 的遍歷順序是插入順序，JSON 對象的鍵順序在規範上不保證，所以這裏一律出
- * 數組——`asListed` 的動態選重率就靠它。
+ * 對象的鍵順序不保證，所以一律出數組。
  */
 export function serializeCodeTable(codeTable: Map<string, string | string[]>): string {
   return JSON.stringify(Array.from(codeTable.entries()))

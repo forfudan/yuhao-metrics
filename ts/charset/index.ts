@@ -1,12 +1,5 @@
 /**
- * 字集歸屬 —— CJK 區塊與按表定義的字集。
- *
- * **這裏沒有任何區塊常量。** 從前 `cjk-blocks.json` 一份、`duplicate.rs` 裏寫死
- * 一份，而擴展 J 區的上界在 Unicode 17.0 動過，只動了其中一份。現在唯一的定義在
- * `rust/core/src/charset.rs`，這一層只是把它取過來（RECONCILIATION #4）。
- *
- * 也沒有 `isInCJKBasic` / `isInCJKExtA` / … 那 21 個幾乎一樣的函數。字集名字是
- * 數據，不該是函數名。
+ * 字集歸屬：CJK 區塊與按表定義的字集。區塊定義在 `rust/core/src/charset.rs`。
  */
 
 import type { CJKBlock } from '../types/cjk-blocks.js'
@@ -43,7 +36,7 @@ export async function getAllBlockIds(): Promise<string[]> {
 /**
  * 累積字集 `cjk_to_*` 的區塊次序。
  *
- * **不是碼位次序**——擴展 I 區的碼位落在 F 和 G 之間，但「到 G 區」不含它。
+ * 不是碼位次序：擴展 I 區的碼位在 F 和 G 之間，但「到 G 區」不含它。
  */
 export async function getCumulativeBlockOrder(): Promise<string[]> {
   const wasm = await getWasmModule()
@@ -67,9 +60,9 @@ export async function getCharCJKBlocks(character: string): Promise<string[]> {
  *
  * 支持三類名字：
  *
- * - `cjk_basic` / `cjk_a`…`cjk_j`（也接受舊寫法 `cjk_ext_a`）——單個區塊。
- * - `cjk_to_a`…`cjk_to_j` —— 基本區起的累積範圍。
- * - `gb2312` / `tonggui` / `guozi` / `tonggui_guozi` —— 按表定義，需要 `data`。
+ * - `cjk_basic` / `cjk_a`…`cjk_j`（也接受 `cjk_ext_a`）：單個區塊。
+ * - `cjk_to_a`…`cjk_to_j`：從基本區起的累積範圍。
+ * - `gb2312` / `tonggui` / `guozi` / `tonggui_guozi`：按表定義，需要 `data`。
  *
  * 名字不認識或者該給的表沒給，一律 `false`。
  */
